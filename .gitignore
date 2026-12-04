@@ -1,0 +1,20 @@
+# Compiled binaries
+/lgpd-lint
+/lgpd-lint.exe
+*.exe
+*.out
+*.test
+
+# Coverage & reports
+coverage.out
+*.sarif
+
+# IDE / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Local secrets
+.env
+.env.local

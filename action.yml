@@ -1,0 +1,43 @@
+name: "LGPD Lint"
+description: "Escaneia repositórios em busca de vazamentos de dados pessoais brasileiros (LGPD) 100% offline."
+author: "LuisHSalvadori"
+branding:
+  icon: "shield"
+  color: "green"
+
+inputs:
+  path:
+    description: "Diretório ou arquivo a ser escaneado"
+    required: false
+    default: "."
+  format:
+    description: "Formato de saída: text, json ou sarif"
+    required: false
+    default: "text"
+  out:
+    description: "Arquivo opcional para salvar o relatório (ex: lgpd.sarif)"
+    required: false
+    default: ""
+  min-severity:
+    description: "Severidade mínima reportada: low, medium, high, critical"
+    required: false
+    default: "low"
+  fail-on:
+    description: "Severidade mínima para falhar o pipeline (use 'none' para apenas alertar)"
+    required: false
+    default: "high"
+
+runs:
+  using: "docker"
+  image: "Dockerfile"
+  args:
+    - "scan"
+    - "--format"
+    - ${{ inputs.format }}
+    - "--min-severity"
+    - ${{ inputs.min-severity }}
+    - "--fail-on"
+    - ${{ inputs.fail-on }}
+    - "--out"
+    - ${{ inputs.out }}
+    - ${{ inputs.path }}

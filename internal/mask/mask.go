@@ -1,0 +1,171 @@
+package mask
+
+import (
+	"sort"
+	"strings"
+
+	"github.com/LuisHSalvadori/lgpd-lint/internal/detector"
+)
+
+// Stats tracks how many items of each category were masked.
+type Stats struct {
+	CPFs   int
+	CNPJs  int
+	Cards  int
+	Emails int
+	Phones int
+}
+
+// Total returns the total number of masked PII occurrences.
+func (s Stats) Total() int {
+	return s.CPFs + s.CNPJs + s.Cards + s.Emails + s.Phones
+}
+
+type replacement struct {
+	start int
+	end   int
+	value string
+}
+
+// Text masks Brazilian PII in arbitrary text (CSV, JSON, SQL, logs) line by line.
+func Text(input string) (string, Stats) {
+	lines := strings.Split(input, "\n")
+	var total Stats
+	for i, line := range lines {
+		masked, st := maskLine(line)
+		lines[i] = masked
+		total.CPFs += st.CPFs
+		total.CNPJs += st.CNPJs
+		total.Cards += st.Cards
+		total.Emails += st.Emails
+		total.Phones += st.Phones
+	}
+	return strings.Join(lines, "\n"), total
+}
+
+func maskLine(line string) (string, Stats) {
+	var reps []replacement
+	var st Stats
+
+	overlaps := func(s, e int) bool {
+		for _, r := range reps {
+			if s < r.end && e > r.start {
+				return true
+			}
+		}
+		return false
+	}
+
+	for _, m := range detector.FindCreditCards(line) {
+		if overlaps(m.Start, m.End) {
+			continue
+		}
+		reps = append(reps, replacement{m.Start, m.End, maskCard(m.Value)})
+		st.Cards++
+	}
+
+	for _, m := range detector.FindCNPJs(line) {
+		if overlaps(m.Start, m.End) {
+			continue
+		}
+		reps = append(reps, replacement{m.Start, m.End, maskCNPJ(m.Value)})
+		st.CNPJs++
+	}
+
+	for _, m := range detector.FindCPFs(line) {
+		if overlaps(m.Start, m.End) {
+			continue
+		}
+		reps = append(reps, replacement{m.Start, m.End, maskCPF(m.Value)})
+		st.CPFs++
+	}
+
+	for _, m := range detector.FindEmails(line) {
+		if overlaps(m.Start, m.End) {
+			continue
+		}
+		reps = append(reps, replacement{m.Start, m.End, maskEmail(m.Value)})
+		st.Emails++
+	}
+
+	for _, m := range detector.FindBRPhones(line) {
+		if overlaps(m.Start, m.End) {
+			continue
+		}
+		reps = append(reps, replacement{m.Start, m.End, maskPhone(m.Value)})
+		st.Phones++
+	}
+
+	if len(reps) == 0 {
+		return line, st
+	}
+
+	// Apply replacements from right to left so byte offsets remain valid
+	sort.Slice(reps, func(i, j int) bool {
+		return reps[i].start > reps[j].start
+	})
+
+	out := line
+	for _, r := range reps {
+		out = out[:r.start] + r.value + out[r.end:]
+	}
+	return out, st
+}
+
+func maskCPF(v string) string {
+	if strings.Contains(v, ".") || strings.Contains(v, "-") {
+		return "***.***.***-**"
+	}
+	return "***********"
+}
+
+func maskCNPJ(v string) string {
+	if strings.Contains(v, ".") || strings.Contains(v, "/") {
+		return "**.***.***/****-**"
+	}
+	return "**************"
+}
+
+func maskCard(v string) string {
+	// Keep only the last 4 digits, masking all earlier digits
+	digitsLeft := 0
+	for i := 0; i < len(v); i++ {
+		if v[i] >= '0' && v[i] <= '9' {
+			digitsLeft++
+		}
+	}
+	out := []byte(v)
+	seen := 0
+	for i := 0; i < len(out); i++ {
+		if out[i] >= '0' && out[i] <= '9' {
+			if seen < digitsLeft-4 {
+				out[i] = '*'
+			}
+			seen++
+		}
+	}
+	return string(out)
+}
+
+func maskEmail(v string) string {
+	parts := strings.SplitN(v, "@", 2)
+	if len(parts) != 2 || len(parts[0]) == 0 {
+		return "***@***"
+	}
+	return parts[0][:1] + "***@" + parts[1]
+}
+
+func maskPhone(v string) string {
+	// Keep last 4 digits, mask earlier digits after DDD
+	idx := strings.LastIndex(v, "-")
+	if idx == -1 {
+		return "****-****"
+	}
+	prefix := []byte(v[:idx])
+	for i := 0; i < len(prefix); i++ {
+		if prefix[i] >= '0' && prefix[i] <= '9' {
+			prefix[i] = '*'
+		}
+	}
+	return string(prefix) + v[idx:]
+}
