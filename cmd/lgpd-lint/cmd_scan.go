@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 
 	"github.com/LuisHSalvadori/lgpd-lint/internal/baseline"
@@ -97,6 +98,24 @@ func runScan(args []string, stdout, stderr io.Writer) int {
 				return 2
 			}
 			part, err = scanner.ScanFiles(baseDir, relPaths, opts)
+			// Preserve relative directory prefix (matching ScanPath) so --baseline fingerprints match
+			cleanTarget := strings.TrimPrefix(strings.ReplaceAll(strings.TrimSpace(target), `\`, "/"), "./")
+			cleanTarget = strings.TrimSuffix(cleanTarget, "/")
+			prefix := cleanTarget
+			if fi, statErr := os.Lstat(target); statErr == nil && !fi.IsDir() {
+				if idx := strings.LastIndexByte(cleanTarget, '/'); idx > 0 {
+					prefix = cleanTarget[:idx]
+				} else {
+					prefix = ""
+				}
+			}
+			if prefix != "" && prefix != "." && !strings.HasPrefix(prefix, "/") && !strings.Contains(prefix, ":") {
+				for i := range part.Findings {
+					if !strings.HasPrefix(part.Findings[i].File, prefix+"/") && part.Findings[i].File != prefix {
+						part.Findings[i].File = prefix + "/" + part.Findings[i].File
+					}
+				}
+			}
 		} else {
 			part, err = scanner.ScanPath(target, opts)
 		}
@@ -115,7 +134,7 @@ func runScan(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stderr, "Erro ao serializar baseline: %v\n", err)
 			return 2
 		}
-		if err := atomicWriteFile(*writeBaseline, data, 0o600); err != nil {
+		if err := atomicWriteFile(*writeBaseline, data, 0o644); err != nil {
 			fmt.Fprintf(stderr, "Erro ao salvar baseline %q: %v\n", *writeBaseline, err)
 			return 2
 		}
@@ -147,12 +166,16 @@ func runScan(args []string, stdout, stderr io.Writer) int {
 	}
 
 	if *outFile != "" {
-		if err := atomicWriteFile(*outFile, buf.Bytes(), 0o600); err != nil {
+		// Use 0o644 for redacted scan reports (SARIF/JSON/text) so CI runners outside Docker root can read them.
+		if err := atomicWriteFile(*outFile, buf.Bytes(), 0o644); err != nil {
 			fmt.Fprintf(stderr, "Erro ao salvar relatório %q: %v\n", *outFile, err)
 			return 2
 		}
 	} else {
-		_, _ = io.Copy(stdout, &buf)
+		if _, err := io.Copy(stdout, &buf); err != nil {
+			fmt.Fprintf(stderr, "Erro ao escrever saída: %v\n", err)
+			return 2
+		}
 	}
 
 	if failRank > 0 {

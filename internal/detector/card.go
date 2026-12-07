@@ -45,13 +45,23 @@ func IsValidLuhn(raw string) bool {
 	return sum%10 == 0
 }
 
+var (
+	maestroPrefixes = []string{"5018", "5020", "5038", "5893", "6304", "6759", "6761", "6762", "6763"}
+	hiperPrefixes   = []string{"606282", "637095", "637568", "637599", "637609", "637612"}
+	eloPrefixes     = []string{
+		"4011", "4312", "4389", "4514", "4576",
+		"5041", "5066", "5067", "509",
+		"6277", "6362", "6363", "650", "6516", "6550",
+	}
+)
+
 // hasKnownCardIIN checks major credit/debit card IIN/BIN ranges to avoid EAN-13/ID false positives.
 func hasKnownCardIIN(d string) bool {
 	if len(d) < 6 {
 		return false
 	}
-	// Visa / Visa Electron (4...)
-	if d[0] == '4' {
+	// Visa / Visa Electron (4... — standard lengths 13, 16, or 19)
+	if d[0] == '4' && (len(d) == 13 || len(d) == 16 || len(d) == 19) {
 		return true
 	}
 	// Mastercard (51-55, 2221-2720)
@@ -61,8 +71,6 @@ func hasKnownCardIIN(d string) bool {
 	if d[:4] >= "2221" && d[:4] <= "2720" {
 		return true
 	}
-	// Maestro debit
-	maestroPrefixes := []string{"5018", "5020", "5038", "5893", "6304", "6759", "6761", "6762", "6763"}
 	for _, p := range maestroPrefixes {
 		if strings.HasPrefix(d, p) {
 			return true
@@ -79,18 +87,10 @@ func hasKnownCardIIN(d string) bool {
 		(d[:6] >= "622126" && d[:6] <= "622925") {
 		return true
 	}
-	// Hipercard / Hiper
-	hiperPrefixes := []string{"606282", "637095", "637568", "637599", "637609", "637612"}
 	for _, p := range hiperPrefixes {
 		if strings.HasPrefix(d, p) {
 			return true
 		}
-	}
-	// Elo (major Brazilian BIN prefixes)
-	eloPrefixes := []string{
-		"4011", "4312", "4389", "4514", "4576",
-		"5041", "5066", "5067", "509",
-		"6277", "6362", "6363", "650", "6516", "6550",
 	}
 	for _, p := range eloPrefixes {
 		if strings.HasPrefix(d, p) {
@@ -106,7 +106,13 @@ func FindCreditCards(line string) []RawMatch {
 	locs := cardRegex.FindAllStringIndex(line, -1)
 	for _, loc := range locs {
 		start, end := loc[0], loc[1]
-		if !hasDigitBoundary(line, start, end) {
+		if !hasNumericDocBoundary(line, start, end) {
+			continue
+		}
+		if start >= 2 && line[start-1] == '-' && isDigit(line[start-2]) {
+			continue
+		}
+		if end+1 < len(line) && line[end] == '-' && isDigit(line[end+1]) {
 			continue
 		}
 		candidate := line[start:end]

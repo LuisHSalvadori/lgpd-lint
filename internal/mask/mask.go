@@ -34,11 +34,37 @@ type replacement struct {
 	value string
 }
 
-// Text masks Brazilian PII and API tokens in arbitrary text (CSV, JSON, SQL, logs).
+// Text masks Brazilian PII, API tokens, and PEM private keys in arbitrary text (CSV, JSON, SQL, logs).
 func Text(input string) (string, Stats) {
 	lines := strings.Split(input, "\n")
 	var total Stats
+	inPEM := false
 	for i, line := range lines {
+		cr := ""
+		clean := line
+		if strings.HasSuffix(clean, "\r") {
+			cr = "\r"
+			clean = strings.TrimSuffix(clean, "\r")
+		}
+		trimmed := strings.TrimSpace(clean)
+		if inPEM {
+			if strings.Contains(trimmed, "-----END ") && strings.Contains(trimmed, "PRIVATE KEY-----") {
+				inPEM = false
+				lines[i] = cr
+			} else {
+				lines[i] = cr
+			}
+			continue
+		}
+		if strings.Contains(trimmed, "-----BEGIN ") && strings.Contains(trimmed, "PRIVATE KEY-----") {
+			total.Secrets++
+			if !(strings.Contains(trimmed, "-----END ") && strings.Contains(trimmed, "PRIVATE KEY-----")) {
+				inPEM = true
+			}
+			lines[i] = "[REDACTED_PRIVATE_KEY]" + cr
+			continue
+		}
+
 		masked, st := maskLine(line)
 		lines[i] = masked
 		total.CPFs += st.CPFs
@@ -191,14 +217,22 @@ func maskLine(line string) (string, Stats) {
 	}
 
 	sort.Slice(reps, func(i, j int) bool {
-		return reps[i].start > reps[j].start
+		return reps[i].start < reps[j].start
 	})
 
-	out := line
+	var b strings.Builder
+	b.Grow(len(line))
+	pos := 0
 	for _, r := range reps {
-		out = out[:r.start] + r.value + out[r.end:]
+		if r.start < pos {
+			continue
+		}
+		b.WriteString(line[pos:r.start])
+		b.WriteString(r.value)
+		pos = r.end
 	}
-	return out, st
+	b.WriteString(line[pos:])
+	return b.String(), st
 }
 
 func maskCPF(v string) string {

@@ -11,7 +11,7 @@ import (
 	"github.com/LuisHSalvadori/lgpd-lint/internal/detector"
 )
 
-const version = "1.3.1"
+var version = "1.3.2"
 
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
@@ -78,15 +78,32 @@ func reorderFlags(args []string, boolFlags map[string]bool) []string {
 			positional = append(positional, arg)
 		}
 	}
-	// If a value flag was missing its argument, do NOT insert "--" after it
-	// (otherwise flag.Parse would treat "--" as the flag's string value).
-	if len(positional) > 0 && !danglingValueFlag {
+	// If a value flag was missing its argument, do NOT append positional args after it
+	// (otherwise flag.Parse would consume a preceding positional file as the flag's value,
+	// e.g. "lgpd-lint scan data.csv --out" overwriting data.csv).
+	if danglingValueFlag {
+		return flags
+	}
+	if len(positional) > 0 {
 		return append(append(flags, "--"), positional...)
 	}
-	return append(flags, positional...)
+	return flags
 }
 
-func parseFlagSet(fs *flag.FlagSet, args []string, boolFlags map[string]bool) int {
+func parseFlagSet(fs *flag.FlagSet, args []string, extraBoolFlags ...map[string]bool) int {
+	boolFlags := map[string]bool{"h": true, "help": true}
+	fs.VisitAll(func(f *flag.Flag) {
+		if bf, ok := f.Value.(interface{ IsBoolFlag() bool }); ok && bf.IsBoolFlag() {
+			boolFlags[f.Name] = true
+		}
+	})
+	for _, m := range extraBoolFlags {
+		for k, v := range m {
+			if v {
+				boolFlags[k] = true
+			}
+		}
+	}
 	reordered := reorderFlags(args, boolFlags)
 	if err := fs.Parse(reordered); err != nil {
 		if errors.Is(err, flag.ErrHelp) {

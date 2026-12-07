@@ -35,8 +35,8 @@ var sensitiveSinkTerms = []string{
 	"endereco", "telefone", "celular", "nascimento",
 }
 
-// Benign LLM / pagination / CSRF / cancellation token identifiers (works even inside snake_case like next_page_token).
-var benignTokenCompounds = regexp.MustCompile(`(?i)(?:^|[^a-z])(?:max|min|eos|bos|pad|stop|unk|cls|sep|mask|input|output|prompt|completion|total|cached|page|next|prev|cursor|csrf|xsrf|cancellation)_tokens?(?:$|[^a-z])|(?:^|[^a-z])token_(?:count|limit|usage|type|budget|ids?)(?:$|[^a-z])`)
+// Benign LLM / pagination / CSRF / cancellation token identifiers (matches both snake_case and post-camelCase spaced forms).
+var benignTokenCompounds = regexp.MustCompile(`(?i)(?:^|[^a-z])(?:max|min|eos|bos|pad|stop|unk|cls|sep|mask|input|output|prompt|completion|total|cached|page|next|prev|cursor|csrf|xsrf|cancellation)[_ ]tokens?(?:$|[^a-z])|(?:^|[^a-z])token[_ ](?:count|limit|usage|type|budget|ids?)(?:$|[^a-z])`)
 
 var (
 	staticQuotedRegex   = regexp.MustCompile(`"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|` + "`[^`]*`")
@@ -151,10 +151,9 @@ func RedactSinkSnippet(snippet string) string {
 
 func firstSensitiveSinkTerm(segment string) string {
 	inspected := stripStaticStrings(segment)
-	inspected = benignTokenCompounds.ReplaceAllString(inspected, " ")
-	// Split camelCase boundaries (e.g. userCpf -> user Cpf, userPassword -> user Password)
-	// before lowercasing so containsWord detects camelCase identifiers cleanly.
+	// Split camelCase and acronym boundaries first (e.g. stopToken -> stop Token, CPFNumber -> CPF Number)
 	inspected = splitCamelCaseForSearch(inspected)
+	inspected = benignTokenCompounds.ReplaceAllString(inspected, " ")
 	lower := strings.ToLower(inspected)
 
 	for _, term := range sensitiveSinkTerms {
@@ -179,6 +178,11 @@ func stripStaticStrings(s string) string {
 		b.WriteString(s[last:loc[0]])
 		lit := s[loc[0]:loc[1]]
 		rest := strings.TrimLeft(s[loc[1]:], " \t")
+		before := strings.TrimRight(s[:loc[0]], " \t")
+		prevCh := byte(0)
+		if len(before) > 0 {
+			prevCh = before[len(before)-1]
+		}
 
 		keep := false
 		// Keep if interpolated template (${...}, %s/%v/%d, or Python f-string f"...")
@@ -186,8 +190,8 @@ func stripStaticStrings(s string) string {
 			keep = true
 		} else if loc[0] > 0 && (s[loc[0]-1] == 'f' || s[loc[0]-1] == 'F') && strings.Contains(lit, "{") {
 			keep = true
-		} else if strings.HasPrefix(rest, ":") {
-			// Keep quoted dictionary/JSON keys like "cpf": val or "numero_cartao_credito": val
+		} else if strings.HasPrefix(rest, ":") && prevCh != '?' {
+			// Keep quoted dictionary/JSON keys like "cpf": val, but NOT ternary expressions (? "Senha": ...)
 			keep = true
 		}
 
@@ -203,13 +207,24 @@ func stripStaticStrings(s string) string {
 }
 
 func splitCamelCaseForSearch(s string) string {
+	hasUpper := false
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 'A' && s[i] <= 'Z' {
+			hasUpper = true
+			break
+		}
+	}
+	if !hasUpper {
+		return s
+	}
 	runes := []rune(s)
 	var b strings.Builder
 	b.Grow(len(s) + 8)
 	for i, r := range runes {
 		if i > 0 && r >= 'A' && r <= 'Z' {
 			prev := runes[i-1]
-			if prev >= 'a' && prev <= 'z' {
+			nextLower := i+1 < len(runes) && runes[i+1] >= 'a' && runes[i+1] <= 'z'
+			if (prev >= 'a' && prev <= 'z') || (prev >= 'A' && prev <= 'Z' && nextLower) {
 				b.WriteByte(' ')
 			}
 		}

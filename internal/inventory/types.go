@@ -157,11 +157,13 @@ func ClassifyField(fieldName, fieldType string) (fieldClass, bool) {
 		tokSet[t] = true
 	}
 
-	// Allow explicit minor/sensitive boolean flags (e.g. menor_idade BOOLEAN, is_minor) before generic bool skip
+	// Allow explicit minor/sensitive boolean flags (e.g. menor_idade BOOLEAN, is_minor) before generic bool skip,
+	// while still rejecting surrogate FKs (_id), audit timestamps (_at/_timestamp), and state suffixes.
+	lastTok := tokens[len(tokens)-1]
 	if matchesAnyPhrase(joined, tokSet, []string{
 		"menor_idade", "is_minor", "responsavel_legal", "guardian", "certidao_nascimento",
 		"nome_mae", "nome_pai", "mother_name", "father_name",
-	}) && !isStateSuffix(tokens[len(tokens)-1]) {
+	}) && !isStateSuffix(lastTok) && lastTok != "id" && lastTok != "at" && lastTok != "timestamp" {
 		return fieldClass{
 			category:     CategoryMinor,
 			subCategory:  "Menor de Idade",
@@ -169,7 +171,6 @@ func ClassifyField(fieldName, fieldType string) (fieldClass, bool) {
 			risk:         RiskHigh,
 			requiresRIPD: true,
 			action:       "Validar consentimento específico do responsável legal (Art. 14 §1º) e retenção mínima.",
-			priority:     90,
 		}, true
 	}
 
@@ -195,7 +196,10 @@ func ClassifyField(fieldName, fieldType string) (fieldClass, bool) {
 	}
 
 	// 2. Sensitive Biometric / Genetic Data (Art. 5º II & Art. 11) — CRITICAL, triggers RIPD
-	if matchesAnyPhrase(joined, tokSet, []string{
+	isNonBiometricFingerprint := tokSet["fingerprint"] &&
+		(tokSet["cert"] || tokSet["certificate"] || tokSet["ssh"] || tokSet["key"] || tokSet["file"] ||
+			tokSet["asset"] || tokSet["build"] || tokSet["device"] || tokSet["browser"] || tokSet["tls"] || tokSet["ssl"])
+	if !isNonBiometricFingerprint && matchesAnyPhrase(joined, tokSet, []string{
 		"biometria", "biometric", "facial_template", "reconhecimento_facial",
 		"impressao_digital", "fingerprint", "iris_scan", "genetica", "dna",
 	}) {
@@ -423,14 +427,15 @@ func tokenizeIdent(ident string) []string {
 	return tokens
 }
 
+var asciiReplacer = strings.NewReplacer(
+	"á", "a", "à", "a", "â", "a", "ã", "a", "ä", "a",
+	"é", "e", "è", "e", "ê", "e", "ë", "e",
+	"í", "i", "ì", "i", "î", "i", "ï", "i",
+	"ó", "o", "ò", "o", "ô", "o", "õ", "o", "ö", "o",
+	"ú", "u", "ù", "u", "û", "u", "ü", "u",
+	"ç", "c", "ñ", "n",
+)
+
 func normalizeASCII(s string) string {
-	replacer := strings.NewReplacer(
-		"á", "a", "à", "a", "â", "a", "ã", "a", "ä", "a",
-		"é", "e", "è", "e", "ê", "e", "ë", "e",
-		"í", "i", "ì", "i", "î", "i", "ï", "i",
-		"ó", "o", "ò", "o", "ô", "o", "õ", "o", "ö", "o",
-		"ú", "u", "ù", "u", "û", "u", "ü", "u",
-		"ç", "c", "ñ", "n",
-	)
-	return replacer.Replace(strings.ToLower(s))
+	return asciiReplacer.Replace(strings.ToLower(s))
 }

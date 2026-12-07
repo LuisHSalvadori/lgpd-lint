@@ -15,7 +15,7 @@ import (
 // control / ANSI escape characters to prevent terminal spoofing.
 func FormatText(w io.Writer, res scanner.Result) error {
 	if len(res.Findings) == 0 {
-		_, err := fmt.Fprintf(w, "OK: nenhum risco LGPD encontrado (%d arquivos verificados).\n", res.FilesScanned)
+		_, err := fmt.Fprintf(w, "OK: nenhum risco LGPD encontrado (%d arquivo(s) verificado(s)).\n", res.FilesScanned)
 		return err
 	}
 
@@ -46,7 +46,7 @@ func sanitizeTerminal(s string) string {
 	var b strings.Builder
 	b.Grow(len(s))
 	for _, r := range s {
-		if r < 0x20 || r == 0x7f {
+		if r < 0x20 || (r >= 0x7f && r <= 0x9f) {
 			continue
 		}
 		b.WriteRune(r)
@@ -88,12 +88,12 @@ type sarifDriver struct {
 }
 
 type sarifRule struct {
-	ID                   string            `json:"id"`
-	Name                 string            `json:"name"`
-	ShortDescription     sarifMessage      `json:"shortDescription"`
-	FullDescription      sarifMessage      `json:"fullDescription"`
-	DefaultConfiguration sarifRuleConfig   `json:"defaultConfiguration"`
-	Properties           sarifRuleProps    `json:"properties"`
+	ID                   string          `json:"id"`
+	Name                 string          `json:"name"`
+	ShortDescription     sarifMessage    `json:"shortDescription"`
+	FullDescription      sarifMessage    `json:"fullDescription"`
+	DefaultConfiguration sarifRuleConfig `json:"defaultConfiguration"`
+	Properties           sarifRuleProps  `json:"properties"`
 }
 
 type sarifRuleConfig struct {
@@ -111,7 +111,7 @@ type sarifMessage struct {
 
 type sarifResult struct {
 	RuleID    string          `json:"ruleId"`
-	RuleIndex int             `json:"ruleIndex"`
+	RuleIndex *int            `json:"ruleIndex,omitempty"`
 	Level     string          `json:"level"`
 	Message   sarifMessage    `json:"message"`
 	Locations []sarifLocation `json:"locations"`
@@ -156,9 +156,14 @@ func FormatSARIF(w io.Writer, version string, res scanner.Result) error {
 
 	results := make([]sarifResult, 0, len(res.Findings))
 	for _, f := range res.Findings {
-		idx := detector.RuleIndexByID(f.RuleID)
-		if idx < 0 {
-			idx = 0
+		var ruleIdx *int
+		if idx := detector.RuleIndexByID(f.RuleID); idx >= 0 {
+			i := idx
+			ruleIdx = &i
+		}
+		line := f.Line
+		if line < 1 {
+			line = 1
 		}
 		col := f.Column
 		if col < 1 {
@@ -166,7 +171,7 @@ func FormatSARIF(w io.Writer, version string, res scanner.Result) error {
 		}
 		results = append(results, sarifResult{
 			RuleID:    f.RuleID,
-			RuleIndex: idx,
+			RuleIndex: ruleIdx,
 			Level:     sarifLevel(f.Severity),
 			Message:   sarifMessage{Text: fmt.Sprintf("%s [%s] (%s)", f.Message, f.Match, f.Article)},
 			Locations: []sarifLocation{
@@ -174,7 +179,7 @@ func FormatSARIF(w io.Writer, version string, res scanner.Result) error {
 					PhysicalLocation: sarifPhysicalLocation{
 						ArtifactLocation: sarifArtifactLocation{URI: encodeSARIFURI(f.File)},
 						Region: sarifRegion{
-							StartLine:   f.Line,
+							StartLine:   line,
 							StartColumn: col,
 						},
 					},

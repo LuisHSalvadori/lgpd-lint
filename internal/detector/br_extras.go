@@ -65,7 +65,7 @@ func FindCNHs(line string) []RawMatch {
 	var matches []RawMatch
 	for _, loc := range cnhRegex.FindAllStringIndex(line, -1) {
 		start, end := loc[0], loc[1]
-		if !hasDigitBoundary(line, start, end) {
+		if !hasNumericDocBoundary(line, start, end) {
 			continue
 		}
 		if !hasPrecedingContext(line, start, cnhContextRegex, 28) {
@@ -99,6 +99,20 @@ func FindPix(line string) []RawMatch {
 
 	if pixContextRegex.MatchString(line) {
 		for _, loc := range uuidRegex.FindAllStringIndex(line, -1) {
+			if !hasAlnumBoundary(line, loc[0], loc[1]) {
+				continue
+			}
+			// Skip UUIDs embedded inside an already-matched Pix EMV payload
+			insideEMV := false
+			for _, m := range matches {
+				if loc[0] >= m.Start && loc[1] <= m.End {
+					insideEMV = true
+					break
+				}
+			}
+			if insideEMV || !hasPrecedingContext(line, loc[0], pixContextRegex, 36) {
+				continue
+			}
 			matches = append(matches, RawMatch{
 				Start: loc[0],
 				End:   loc[1],

@@ -105,7 +105,7 @@ func FindCNS(line string) []RawMatch {
 	seen := map[int]bool{}
 
 	for _, loc := range cnsFormattedRegex.FindAllStringIndex(line, -1) {
-		if hasDigitBoundary(line, loc[0], loc[1]) && IsValidCNS(line[loc[0]:loc[1]]) {
+		if hasNumericDocBoundary(line, loc[0], loc[1]) && IsValidCNS(line[loc[0]:loc[1]]) {
 			seen[loc[0]] = true
 			matches = append(matches, RawMatch{Start: loc[0], End: loc[1], Value: line[loc[0]:loc[1]]})
 		}
@@ -113,7 +113,7 @@ func FindCNS(line string) []RawMatch {
 
 	if cnsContextRegex.MatchString(line) {
 		for _, loc := range cnsRawRegex.FindAllStringIndex(line, -1) {
-			if !seen[loc[0]] && hasDigitBoundary(line, loc[0], loc[1]) && hasPrecedingContext(line, loc[0], cnsContextRegex, 40) && IsValidCNS(line[loc[0]:loc[1]]) {
+			if !seen[loc[0]] && hasNumericDocBoundary(line, loc[0], loc[1]) && hasPrecedingContext(line, loc[0], cnsContextRegex, 40) && IsValidCNS(line[loc[0]:loc[1]]) {
 				seen[loc[0]] = true
 				matches = append(matches, RawMatch{Start: loc[0], End: loc[1], Value: line[loc[0]:loc[1]]})
 			}
@@ -146,7 +146,7 @@ func FindPIS(line string) []RawMatch {
 	seen := map[int]bool{}
 
 	for _, loc := range pisFormattedRegex.FindAllStringIndex(line, -1) {
-		if hasDigitBoundary(line, loc[0], loc[1]) && IsValidPIS(line[loc[0]:loc[1]]) {
+		if hasNumericDocBoundary(line, loc[0], loc[1]) && IsValidPIS(line[loc[0]:loc[1]]) {
 			seen[loc[0]] = true
 			matches = append(matches, RawMatch{Start: loc[0], End: loc[1], Value: line[loc[0]:loc[1]]})
 		}
@@ -154,7 +154,7 @@ func FindPIS(line string) []RawMatch {
 
 	if pisContextRegex.MatchString(line) {
 		for _, loc := range pisRawRegex.FindAllStringIndex(line, -1) {
-			if !seen[loc[0]] && hasDigitBoundary(line, loc[0], loc[1]) && hasPrecedingContext(line, loc[0], pisContextRegex, 24) && IsValidPIS(line[loc[0]:loc[1]]) {
+			if !seen[loc[0]] && hasNumericDocBoundary(line, loc[0], loc[1]) && hasPrecedingContext(line, loc[0], pisContextRegex, 24) && IsValidPIS(line[loc[0]:loc[1]]) {
 				seen[loc[0]] = true
 				matches = append(matches, RawMatch{Start: loc[0], End: loc[1], Value: line[loc[0]:loc[1]]})
 			}
@@ -206,7 +206,11 @@ func FindVoterIDs(line string) []RawMatch {
 	seen := map[int]bool{}
 
 	for _, loc := range voterFormattedRegex.FindAllStringIndex(line, -1) {
-		if hasDigitBoundary(line, loc[0], loc[1]) && IsValidVoterID(line[loc[0]:loc[1]]) {
+		if hasNumericDocBoundary(line, loc[0], loc[1]) && IsValidVoterID(line[loc[0]:loc[1]]) {
+			// Reject 16-digit card/ID prefixes like "4111 1111 0167 9999"
+			if loc[1]+1 < len(line) && (line[loc[1]] == ' ' || line[loc[1]] == '.') && isDigit(line[loc[1]+1]) {
+				continue
+			}
 			seen[loc[0]] = true
 			matches = append(matches, RawMatch{Start: loc[0], End: loc[1], Value: line[loc[0]:loc[1]]})
 		}
@@ -214,7 +218,7 @@ func FindVoterIDs(line string) []RawMatch {
 
 	if voterContextRegex.MatchString(line) {
 		for _, loc := range voterRawRegex.FindAllStringIndex(line, -1) {
-			if !seen[loc[0]] && hasDigitBoundary(line, loc[0], loc[1]) && hasPrecedingContext(line, loc[0], voterContextRegex, 32) && IsValidVoterID(line[loc[0]:loc[1]]) {
+			if !seen[loc[0]] && hasNumericDocBoundary(line, loc[0], loc[1]) && hasPrecedingContext(line, loc[0], voterContextRegex, 32) && IsValidVoterID(line[loc[0]:loc[1]]) {
 				seen[loc[0]] = true
 				matches = append(matches, RawMatch{Start: loc[0], End: loc[1], Value: line[loc[0]:loc[1]]})
 			}

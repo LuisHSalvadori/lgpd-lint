@@ -1,6 +1,7 @@
 package baseline
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -96,6 +97,7 @@ func Load(path string) (File, error) {
 		return b, errors.New("arquivo de baseline excede o limite de 10 MB")
 	}
 
+	data = bytes.TrimPrefix(data, []byte{0xEF, 0xBB, 0xBF})
 	if err := json.Unmarshal(data, &b); err != nil {
 		return b, fmt.Errorf("baseline JSON inválido: %w", err)
 	}

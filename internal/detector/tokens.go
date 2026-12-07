@@ -131,7 +131,7 @@ func findTokens(line string, highPrecision, contextRequired []tokenPattern) []Ra
 				continue
 			}
 			val := line[start:end]
-			if isPlaceholderSecret(val) {
+			if isPlaceholderSecret(val) || isCodeRefOrSelfKey(line, loc[0], start, val) {
 				continue
 			}
 			covered = append(covered, span{start, end})
@@ -147,13 +147,42 @@ func findTokens(line string, highPrecision, contextRequired []tokenPattern) []Ra
 	return matches
 }
 
-// isLowVarietyPlaceholder rejects dummy tokens with repeated filler like whsec_xxxxxxxx...
+// isCodeRefOrSelfKey filters out member-access expressions (process.env.X, config.x.y)
+// and self-referential key literals like {"PAYPAL_CLIENT_SECRET": "PAYPAL_CLIENT_SECRET"}.
+func isCodeRefOrSelfKey(line string, fullStart, valStart int, val string) bool {
+	lower := strings.ToLower(val)
+	if strings.HasPrefix(lower, "process.env.") || strings.HasPrefix(lower, "import.meta.env.") ||
+		strings.HasPrefix(lower, "config.") || strings.HasPrefix(lower, "env.") ||
+		strings.HasPrefix(lower, "settings.") || strings.HasPrefix(lower, "secrets.") ||
+		strings.HasPrefix(lower, "os.env") || strings.HasPrefix(lower, "os.getenv") {
+		return true
+	}
+	prefix := strings.ToLower(line[fullStart:valStart])
+	if strings.Contains(prefix, lower) {
+		return true
+	}
+	return false
+}
+
+// isLowVarietyPlaceholder rejects dummy tokens with repeated filler like whsec_xxxxxxxx... or sk_live_000000...
 func isLowVarietyPlaceholder(val string) bool {
 	lower := strings.ToLower(val)
 	if strings.Contains(lower, "xxxxxxxx") || strings.Contains(lower, "placeholder") {
 		return true
 	}
-	return false
+	// Check character variety on the secret tail (after known prefix like sk_live_ / whsec_)
+	tail := val
+	if idx := strings.LastIndexByte(val, '_'); idx >= 0 && idx+8 <= len(val) {
+		tail = val[idx+1:]
+	}
+	seen := make(map[byte]bool, 8)
+	for i := 0; i < len(tail); i++ {
+		seen[tail[i]] = true
+		if len(seen) >= 4 {
+			return false
+		}
+	}
+	return true
 }
 
 // isPlaceholderSecret filters obvious dummy/example secrets in context-required rules.

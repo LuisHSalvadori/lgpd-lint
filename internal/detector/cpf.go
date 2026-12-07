@@ -48,7 +48,7 @@ func FindCPFs(line string) []RawMatch {
 	locs := cpfRegex.FindAllStringIndex(line, -1)
 	for _, loc := range locs {
 		start, end := loc[0], loc[1]
-		if !hasDigitBoundary(line, start, end) {
+		if !hasNumericDocBoundary(line, start, end) {
 			continue
 		}
 		candidate := line[start:end]
@@ -73,6 +73,21 @@ func hasDigitBoundary(s string, start, end int) bool {
 		return false
 	}
 	if end < len(s) && isDigit(s[end]) {
+		return false
+	}
+	return true
+}
+
+// hasNumericDocBoundary ensures a numeric document/card match is not embedded in a hex hash,
+// UUID, alphanumeric identifier, or decimal/GPS float literal (e.g. -23.52998224725).
+func hasNumericDocBoundary(s string, start, end int) bool {
+	if !hasAlnumBoundary(s, start, end) {
+		return false
+	}
+	if start >= 2 && s[start-1] == '.' && isDigit(s[start-2]) {
+		return false
+	}
+	if end+1 < len(s) && s[end] == '.' && isDigit(s[end+1]) {
 		return false
 	}
 	return true

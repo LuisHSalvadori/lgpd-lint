@@ -22,7 +22,7 @@ func runMask(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "Erro: não é possível usar --out e --in-place ao mesmo tempo")
 		return 2
 	}
-	if fs.NArg() == 0 {
+	if fs.NArg() != 1 {
 		fmt.Fprintln(stderr, "Uso: lgpd-lint mask [--out arquivo | --in-place] <arquivo>")
 		return 2
 	}

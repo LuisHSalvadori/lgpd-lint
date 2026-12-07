@@ -48,6 +48,8 @@ func FormatMarkdown(w io.Writer, rep Report) error {
 		ripdLabel = fmt.Sprintf("**SIM (%d entidade(s))**", rep.Summary.RIPDEntities)
 	} else if hasHighRiskTracker {
 		ripdLabel = "**AVALIAR** (há operadores/trackers de risco ALTO — ex.: perfilamento/session replay)"
+	} else if rep.Summary.CriticalCount > 0 || rep.Summary.HighCount > 0 {
+		ripdLabel = "NÃO (sem dados sensíveis/menores, porém há campos de risco ALTO/CRÍTICO)"
 	}
 	fmt.Fprintf(&b, "| **Recomendação de RIPD (Art. 38)** | %s | Presença de dados sensíveis (Art. 5º, II), menor (Art. 14) ou perfilamento/replay |\n\n", ripdLabel)
 

@@ -84,6 +84,9 @@ func DecryptValueWithAAD(encoded, passphrase string, aad []byte) (string, error)
 		return "", errors.New("passphrase cannot be empty")
 	}
 	if !IsEncrypted(encoded) {
+		if strings.HasPrefix(encoded, "ENC[") {
+			return "", errors.New("malformed or unsupported encryption envelope")
+		}
 		return encoded, nil
 	}
 
@@ -187,14 +190,14 @@ func SealEnv(content, passphrase string, targetKeys map[string]bool) (string, in
 		}
 
 		valPart, inlineComment := splitEnvValueAndComment(strings.TrimSpace(line[eqIdx+1:]))
-		if valPart == "" || IsEncrypted(valPart) {
+		unquoted := unquoteEnvValue(valPart)
+		if unquoted == "" || IsEncrypted(unquoted) {
 			continue
 		}
 		if len(targetKeys) > 0 && !targetKeys[key] {
 			continue
 		}
 
-		unquoted := unquoteEnvValue(valPart)
 		enc, err := EncryptValueWithAAD(unquoted, passphrase, []byte(key))
 		if err != nil {
 			return "", sealedCount, fmt.Errorf("key %s: %w", key, err)
@@ -245,11 +248,12 @@ func UnsealEnv(content, passphrase string) (string, int, error) {
 		}
 
 		valPart, inlineComment := splitEnvValueAndComment(strings.TrimSpace(line[eqIdx+1:]))
-		if !IsEncrypted(valPart) {
+		unquoted := unquoteEnvValue(valPart)
+		if !IsEncrypted(unquoted) && !strings.HasPrefix(unquoted, "ENC[") {
 			continue
 		}
 
-		dec, err := DecryptValueWithAAD(valPart, passphrase, []byte(key))
+		dec, err := DecryptValueWithAAD(unquoted, passphrase, []byte(key))
 		if err != nil {
 			return "", unsealedCount, fmt.Errorf("key %s: %w", key, err)
 		}

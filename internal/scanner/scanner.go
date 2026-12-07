@@ -202,6 +202,11 @@ func ScanFiles(root string, relPaths []string, opts detector.Options) (Result, e
 	if len(relPaths) == 0 {
 		return res, nil
 	}
+	if rootInfo, err := os.Lstat(root); err != nil {
+		return res, err
+	} else if rootInfo.Mode()&os.ModeSymlink != 0 {
+		return res, errors.New("recusado: caminhos simbólicos (symlinks) não são seguidos por segurança")
+	}
 
 	matcher := LoadIgnoreFile(filepath.Join(root, ".lgpdignore"))
 
@@ -210,7 +215,7 @@ func ScanFiles(root string, relPaths []string, opts detector.Options) (Result, e
 	cleanPaths := make([]string, 0, len(relPaths))
 	for _, rp := range relPaths {
 		norm := strings.TrimPrefix(filepath.ToSlash(filepath.Clean(rp)), "./")
-		if norm == "" || norm == "." || strings.HasPrefix(norm, "../") || norm == ".." || filepath.IsAbs(rp) {
+		if norm == "" || norm == "." || strings.HasPrefix(norm, "/") || strings.HasPrefix(norm, "../") || norm == ".." || filepath.IsAbs(rp) {
 			continue
 		}
 		if !seen[norm] {
@@ -221,7 +226,7 @@ func ScanFiles(root string, relPaths []string, opts detector.Options) (Result, e
 	sort.Strings(cleanPaths)
 
 	for _, rel := range cleanPaths {
-		if hasIgnoredDirSegment(rel) {
+		if hasIgnoredDirSegment(rel) || hasSymlinkSegment(root, rel) {
 			continue
 		}
 		absPath := filepath.Join(root, filepath.FromSlash(rel))
@@ -233,6 +238,19 @@ func ScanFiles(root string, relPaths []string, opts detector.Options) (Result, e
 	}
 
 	return res, nil
+}
+
+func hasSymlinkSegment(root, rel string) bool {
+	parts := strings.Split(rel, "/")
+	cur := root
+	for i := 0; i < len(parts)-1; i++ {
+		cur = filepath.Join(cur, parts[i])
+		fi, err := os.Lstat(cur)
+		if err != nil || fi.Mode()&os.ModeSymlink != 0 {
+			return true
+		}
+	}
+	return false
 }
 
 func hasIgnoredDirSegment(rel string) bool {

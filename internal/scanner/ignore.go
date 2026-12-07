@@ -22,13 +22,22 @@ type IgnoreMatcher struct {
 	rules []ignoreRule
 }
 
-// LoadIgnoreFile reads a .lgpdignore file if present.
+const maxIgnoreFileBytes = 1 * 1024 * 1024 // 1 MB
+
+// LoadIgnoreFile reads a .lgpdignore file if present, refusing symlinks, non-regular files, and oversized files.
 func LoadIgnoreFile(ignorePath string) *IgnoreMatcher {
+	fi, err := os.Lstat(ignorePath)
+	if err != nil || fi.Mode()&os.ModeSymlink != 0 || !fi.Mode().IsRegular() || fi.Size() > maxIgnoreFileBytes {
+		return &IgnoreMatcher{}
+	}
 	f, err := os.Open(ignorePath)
 	if err != nil {
 		return &IgnoreMatcher{}
 	}
 	defer f.Close()
+	if ffi, err := f.Stat(); err != nil || !ffi.Mode().IsRegular() || !os.SameFile(fi, ffi) {
+		return &IgnoreMatcher{}
+	}
 
 	var lines []string
 	sc := bufio.NewScanner(f)
@@ -106,7 +115,11 @@ func (m *IgnoreMatcher) Match(relPath string, isDir bool) bool {
 
 	ignored := false
 	for _, r := range m.rules {
-		if r.dirOnly && !isDir {
+		if r.dirOnly {
+			if isDir && ((r.anchored && r.re.MatchString(relPath)) || (!r.anchored && (r.re.MatchString(base) || r.re.MatchString(relPath)))) {
+				ignored = !r.negated
+				continue
+			}
 			if matchesDirPrefix(r, relPath) {
 				ignored = !r.negated
 			}
@@ -120,8 +133,8 @@ func (m *IgnoreMatcher) Match(relPath string, isDir bool) bool {
 			matched = r.re.MatchString(base) || r.re.MatchString(relPath)
 		}
 		// If a non-negated rule matched a parent directory (with or without trailing '/'),
-		// child files inside that directory are also ignored unless later un-ignored.
-		if !matched && !isDir && matchesDirPrefix(r, relPath) {
+		// children inside that directory are also ignored unless later un-ignored.
+		if !matched && !r.negated && matchesDirPrefix(r, relPath) {
 			matched = true
 		}
 		if matched {

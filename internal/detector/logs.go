@@ -15,11 +15,11 @@ var quotedLiteralRegex = regexp.MustCompile(`"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'
 
 // Sensitive variable/field keywords that should not be printed to application logs.
 var sensitiveLogTerms = []string{
-	"cpf", "cnpj", "rg", "cnh", "pis", "titulo_eleitor",
+	"cpf", "cnpj", "cns", "cartao_sus", "rg", "cnh", "pis", "titulo_eleitor",
 	"senha", "password", "passwd", "secret", "token",
-	"cartao", "credit_card", "creditcard", "cvv",
-	"endereco", "telefone", "celular", "nascimento",
-	"biometria", "saude", "prontuario",
+	"cartao", "cartão", "credit_card", "creditcard", "cvv",
+	"endereco", "endereço", "telefone", "celular", "nascimento",
+	"biometria", "saude", "saúde", "prontuario", "prontuário", "diagnostico", "diagnóstico",
 }
 
 const maxMultiLineLogDepthLines = 15
@@ -58,6 +58,7 @@ func (lt *LogTracker) ScanLine(line string) []RawMatch {
 	var matches []RawMatch
 
 	// 1. If we are inside an unclosed multi-line log call from a previous line, inspect this line.
+	codeStart := 0
 	if lt.active {
 		lt.linesRemaining--
 		endIdx, closed := advanceParens(clean, 0, &lt.depth)
@@ -75,11 +76,23 @@ func (lt *LogTracker) ScanLine(line string) []RawMatch {
 			lt.active = false
 			lt.depth = 0
 			lt.linesRemaining = 0
+			if closed && endIdx+1 < len(clean) {
+				codeStart = endIdx + 1
+			} else {
+				return matches
+			}
+		} else {
+			// Still inside the open multi-line log call: do not fall through and overwrite lt.depth
+			return matches
 		}
 	}
 
+	if strings.IndexByte(clean[codeStart:], '(') == -1 {
+		return matches
+	}
+
 	// 2. Check for any new log call openings on this line (outside trailing comments).
-	codeOnly := stripInlineComment(clean)
+	codeOnly := stripInlineComment(clean[codeStart:])
 	locs := logCallStartRegex.FindAllStringIndex(codeOnly, -1)
 	for _, loc := range locs {
 		callStart := loc[0]
@@ -94,8 +107,8 @@ func (lt *LogTracker) ScanLine(line string) []RawMatch {
 				fullEnd++
 			}
 			matches = append(matches, RawMatch{
-				Start: callStart,
-				End:   fullEnd,
+				Start: codeStart + callStart,
+				End:   codeStart + fullEnd,
 				Value: codeOnly[callStart:fullEnd],
 				Note:  term,
 			})
@@ -117,14 +130,17 @@ func FindSensitiveLogs(line string) []RawMatch {
 	return lt.ScanLine(line)
 }
 
-// RedactLogSnippet replaces quoted string literals inside a log snippet so
-// LGPD006 reports never leak literal PII or secrets into stdout/JSON/SARIF.
+// RedactLogSnippet replaces quoted string literals, unclosed template literals,
+// emails, and long numeric sequences so LGPD006 never leaks raw PII into outputs.
 func RedactLogSnippet(snippet string) string {
-	return quotedLiteralRegex.ReplaceAllString(snippet, `"<redacted>"`)
+	return RedactSinkSnippet(snippet)
 }
 
 func firstSensitiveTerm(segment string) string {
-	lower := strings.ToLower(segment)
+	inspected := stripStaticStrings(segment)
+	inspected = splitCamelCaseForSearch(inspected)
+	inspected = benignTokenCompounds.ReplaceAllString(inspected, " ")
+	lower := strings.ToLower(inspected)
 	for _, term := range sensitiveLogTerms {
 		if containsWord(lower, term) {
 			return term

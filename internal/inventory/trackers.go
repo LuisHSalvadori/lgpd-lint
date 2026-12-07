@@ -253,12 +253,9 @@ func parseExternalTrackers(displayPath string, src []byte) []ExternalTracker {
 	for sc.Scan() {
 		lineNum++
 		line := strings.TrimPrefix(sc.Text(), "\uFEFF")
-		if len(line) > trackerMaxLineBytes {
-			continue
-		}
 		ignored := strings.Contains(line, "lgpd-lint:ignore")
 		clean := stripWebComments(line, &inCBlock, &inHTMLComment)
-		if ignored || strings.TrimSpace(clean) == "" {
+		if len(line) > trackerMaxLineBytes || ignored || strings.TrimSpace(clean) == "" {
 			continue
 		}
 
@@ -337,12 +334,14 @@ func stripWebComments(line string, inCBlock, inHTMLComment *bool) string {
 			continue
 		}
 
+		// Recognize HTML comments (<!--) even if a plain-text apostrophe ("Don't") appeared earlier on the line
+		if !inDouble && !inBacktick && c == '<' && i+3 < len(line) && line[i+1] == '!' && line[i+2] == '-' && line[i+3] == '-' {
+			*inHTMLComment = true
+			i += 3
+			continue
+		}
+
 		if !inSingle && !inDouble && !inBacktick {
-			if c == '<' && i+3 < len(line) && line[i+1] == '!' && line[i+2] == '-' && line[i+3] == '-' {
-				*inHTMLComment = true
-				i += 3
-				continue
-			}
 			if c == '{' && i+2 < len(line) && line[i+1] == '/' && line[i+2] == '*' {
 				*inCBlock = true
 				i += 2
@@ -353,7 +352,8 @@ func stripWebComments(line string, inCBlock, inHTMLComment *bool) string {
 				i++
 				continue
 			}
-			if c == '/' && i+1 < len(line) && line[i+1] == '/' {
+			// Avoid breaking unquoted URLs like src=https://...
+			if c == '/' && i+1 < len(line) && line[i+1] == '/' && (i == 0 || line[i-1] != ':') {
 				break
 			}
 		}

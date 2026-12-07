@@ -23,8 +23,12 @@ func runSeal(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if rc := parseFlagSet(fs, args, map[string]bool{"passphrase-stdin": true, "h": true, "help": true}); rc >= 0 {
 		return rc
 	}
-	if fs.NArg() == 0 {
+	if fs.NArg() != 1 {
 		fmt.Fprintln(stderr, "Uso: lgpd-lint seal [--keys VAR1,VAR2] [--passphrase-stdin] [--out .env.enc] <.env>")
+		return 2
+	}
+	if *passFlag != "" && *passStdin {
+		fmt.Fprintln(stderr, "Erro: não é possível usar --passphrase e --passphrase-stdin ao mesmo tempo")
 		return 2
 	}
 
@@ -76,8 +80,12 @@ func runUnseal(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if rc := parseFlagSet(fs, args, map[string]bool{"passphrase-stdin": true, "h": true, "help": true}); rc >= 0 {
 		return rc
 	}
-	if fs.NArg() == 0 {
+	if fs.NArg() != 1 {
 		fmt.Fprintln(stderr, "Uso: lgpd-lint unseal [--passphrase-stdin] [--out .env] <.env.enc>")
+		return 2
+	}
+	if *passFlag != "" && *passStdin {
+		fmt.Fprintln(stderr, "Erro: não é possível usar --passphrase e --passphrase-stdin ao mesmo tempo")
 		return 2
 	}
 

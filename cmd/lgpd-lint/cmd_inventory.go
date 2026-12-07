@@ -35,8 +35,12 @@ func runInventory(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 
+	if fs.NArg() > 1 {
+		fmt.Fprintln(stderr, "Erro: o comando inventory aceita apenas um caminho alvo por vez")
+		return 2
+	}
 	target := "."
-	if fs.NArg() > 0 {
+	if fs.NArg() == 1 {
 		target = fs.Arg(0)
 	}
 
@@ -64,7 +68,7 @@ func runInventory(args []string, stdout, stderr io.Writer) int {
 	}
 
 	if *outFile != "" {
-		if err := atomicWriteFile(*outFile, buf.Bytes(), 0o600); err != nil {
+		if err := atomicWriteFile(*outFile, buf.Bytes(), 0o644); err != nil {
 			fmt.Fprintf(stderr, "Erro ao salvar inventário %q: %v\n", *outFile, err)
 			return 2
 		}
@@ -73,6 +77,9 @@ func runInventory(args []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 
-	_, _ = io.Copy(stdout, &buf)
+	if _, err := io.Copy(stdout, &buf); err != nil {
+		fmt.Fprintf(stderr, "Erro ao escrever saída: %v\n", err)
+		return 2
+	}
 	return 0
 }

@@ -11,8 +11,10 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -277,7 +279,7 @@ func parseGoStructs(filename string, src []byte) []rawField {
 			if lineHasIgnore(lines, fLine) {
 				continue
 			}
-			if nested, ok := field.Type.(*ast.StructType); ok {
+			if nested := unwrapStructType(field.Type); nested != nil {
 				walkStruct(entityName, nested)
 				continue
 			}
@@ -341,21 +343,41 @@ func exprString(e ast.Expr) string {
 	}
 }
 
-var (
-	goDBTagRegex   = regexp.MustCompile(`\bdb:"([^",]+)`)
-	goJSONTagRegex = regexp.MustCompile(`\bjson:"([^",]+)`)
-)
+func unwrapStructType(e ast.Expr) *ast.StructType {
+	for {
+		switch t := e.(type) {
+		case *ast.StructType:
+			return t
+		case *ast.StarExpr:
+			e = t.X
+		case *ast.ArrayType:
+			e = t.Elt
+		case *ast.MapType:
+			e = t.Value
+		case *ast.ParenExpr:
+			e = t.X
+		default:
+			return nil
+		}
+	}
+}
 
 func extractGoFieldTag(tag *ast.BasicLit) string {
 	if tag == nil {
 		return ""
 	}
-	raw := tag.Value
-	if m := goDBTagRegex.FindStringSubmatch(raw); len(m) == 2 && m[1] != "" && m[1] != "-" {
-		return m[1]
+	unquoted, err := strconv.Unquote(tag.Value)
+	if err != nil {
+		return ""
 	}
-	if m := goJSONTagRegex.FindStringSubmatch(raw); len(m) == 2 && m[1] != "" && m[1] != "-" {
-		return m[1]
+	st := reflect.StructTag(unquoted)
+	for _, key := range []string{"db", "json"} {
+		if v, ok := st.Lookup(key); ok {
+			name := strings.SplitN(v, ",", 2)[0]
+			if name != "" && name != "-" {
+				return name
+			}
+		}
 	}
 	return ""
 }
@@ -459,12 +481,67 @@ func parseSQLDDL(src []byte) []rawField {
 
 func extractInlineSQLColumns(parenBody, tableName string, lineNum int, out *[]rawField) {
 	open := strings.IndexByte(parenBody, '(')
-	close := strings.LastIndexByte(parenBody, ')')
-	if open < 0 || close <= open {
+	if open < 0 {
 		return
 	}
-	inner := parenBody[open+1 : close]
-	for _, part := range strings.Split(inner, ",") {
+	// Find matching closing ')' respecting nested parens and single-quoted literals
+	closeIdx := -1
+	depth := 0
+	inSingle := false
+	for i := open; i < len(parenBody); i++ {
+		c := parenBody[i]
+		if c == '\'' {
+			inSingle = !inSingle
+			continue
+		}
+		if inSingle {
+			continue
+		}
+		if c == '(' {
+			depth++
+		} else if c == ')' {
+			depth--
+			if depth == 0 {
+				closeIdx = i
+				break
+			}
+		}
+	}
+	if closeIdx <= open {
+		return
+	}
+	inner := parenBody[open+1 : closeIdx]
+	// Split top-level commas only (so DECIMAL(10, 2) or 'a, b' are kept intact)
+	var parts []string
+	start := 0
+	depth = 0
+	inSingle = false
+	for i := 0; i < len(inner); i++ {
+		c := inner[i]
+		if c == '\'' {
+			inSingle = !inSingle
+			continue
+		}
+		if inSingle {
+			continue
+		}
+		switch c {
+		case '(':
+			depth++
+		case ')':
+			if depth > 0 {
+				depth--
+			}
+		case ',':
+			if depth == 0 {
+				parts = append(parts, inner[start:i])
+				start = i + 1
+			}
+		}
+	}
+	parts = append(parts, inner[start:])
+
+	for _, part := range parts {
 		if m := sqlColumnRegex.FindStringSubmatch(part); len(m) == 3 {
 			if !sqlSkipKeywords[strings.ToLower(m[1])] {
 				*out = append(*out, rawField{
@@ -525,10 +602,10 @@ func countParens(s string) int {
 // --- 3. Prisma Schema Parser (supports @@map, @map, and enum fields) ---
 
 var (
-	prismaModelRegex   = regexp.MustCompile(`^\s*model\s+([A-Za-z_][A-Za-z0-9_]*)\s*\{`)
-	prismaFieldRegex   = regexp.MustCompile(`^\s*([a-zA-Z_][a-zA-Z0-9_]*)\s+([A-Za-z_][A-Za-z0-9_\[\]?]*)`)
-	prismaMapRegex     = regexp.MustCompile(`@map\("([^"]+)"\)`)
-	prismaTableMapRe   = regexp.MustCompile(`@@map\("([^"]+)"\)`)
+	prismaModelRegex = regexp.MustCompile(`^\s*model\s+([A-Za-z_][A-Za-z0-9_]*)\s*\{`)
+	prismaFieldRegex = regexp.MustCompile(`^\s*([a-zA-Z_][a-zA-Z0-9_]*)\s+([A-Za-z_][A-Za-z0-9_\[\]?]*)`)
+	prismaMapRegex   = regexp.MustCompile(`@map\("([^"]+)"\)`)
+	prismaTableMapRe = regexp.MustCompile(`@@map\("([^"]+)"\)`)
 )
 
 func parsePrisma(src []byte) []rawField {
@@ -788,6 +865,7 @@ func parsePython(src []byte) []rawField {
 	className := ""
 	classIndent := 0
 	fieldIndent := -1
+	skipIndent := -1
 	inDocstring := false
 	docDelim := ""
 
@@ -819,10 +897,18 @@ func parsePython(src []byte) []rawField {
 
 		indent := len(line) - len(strings.TrimLeft(line, " \t"))
 
+		if skipIndent >= 0 {
+			if indent > skipIndent {
+				continue
+			}
+			skipIndent = -1
+		}
+
 		if m := pyClassRegex.FindStringSubmatch(line); len(m) == 3 {
 			newIndent := len(m[1])
 			// Nested helper classes (Meta, Config, TextChoices) do NOT overwrite the outer model
 			if inClass && newIndent > classIndent {
+				skipIndent = newIndent
 				continue
 			}
 			inClass = true
@@ -841,8 +927,11 @@ func parsePython(src []byte) []rawField {
 			fieldIndent = -1
 			continue
 		}
-		if strings.HasPrefix(trimmed, "def ") || strings.HasPrefix(trimmed, "async def ") ||
-			strings.HasPrefix(trimmed, "@") || strings.HasPrefix(trimmed, "__") ||
+		if strings.HasPrefix(trimmed, "def ") || strings.HasPrefix(trimmed, "async def ") {
+			skipIndent = indent
+			continue
+		}
+		if strings.HasPrefix(trimmed, "@") || strings.HasPrefix(trimmed, "__") ||
 			strings.Contains(line, "lgpd-lint:ignore") {
 			continue
 		}

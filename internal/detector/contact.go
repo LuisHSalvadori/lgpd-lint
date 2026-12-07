@@ -7,9 +7,18 @@ import (
 
 var (
 	emailRegex = regexp.MustCompile(`[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}`)
-	// Brazilian phone numbers: optional +55, DDD in parens or space, 8 or 9 digits with hyphen.
-	brPhoneRegex = regexp.MustCompile(`(?:\+?55\s?)?\(?\d{2}\)?\s?9?\d{4}-\d{4}`)
+	// Brazilian phone numbers: optional +55, balanced DDD (XX) or XX with space, 8 or 9 digits with hyphen.
+	brPhoneRegex = regexp.MustCompile(`(?:\+?55\s?)?(?:\(\d{2}\)\s?|\d{2}\s)9?\d{4}-\d{4}`)
 )
+
+// File extensions that appear after @2x/@3x in Retina asset names (e.g. logo@2x.png)
+// and must never be treated as email TLDs by scan or mask.
+var nonEmailAssetExts = map[string]bool{
+	"png": true, "jpg": true, "jpeg": true, "gif": true, "webp": true, "svg": true, "ico": true,
+	"avif": true, "bmp": true, "tiff": true, "css": true, "js": true, "mjs": true, "cjs": true,
+	"ts": true, "tsx": true, "jsx": true, "json": true, "map": true, "woff": true, "woff2": true,
+	"ttf": true, "otf": true, "eot": true, "pdf": true, "zip": true, "mp4": true, "mp3": true,
+}
 
 // Common placeholder/example domains that should not be flagged as personal emails.
 var ignoredEmailDomains = map[string]bool{
@@ -97,6 +106,7 @@ var ignoredEmailRoleLocals = map[string]bool{
 	"system":        true,
 	"bot":           true,
 	"ci":            true,
+	"git":           true,
 	"noreply":       true,
 	"no-reply":      true,
 	"donotreply":    true,
@@ -170,6 +180,10 @@ func isPlaceholderEmailDomain(email string) bool {
 		return true
 	}
 	domain := parts[1]
+	// Reject Retina/asset filenames like logo@2x.png, icon@3x.svg
+	if dot := strings.LastIndexByte(domain, '.'); dot > 0 && nonEmailAssetExts[domain[dot+1:]] {
+		return true
+	}
 	if ignoredEmailDomains[domain] {
 		return true
 	}
