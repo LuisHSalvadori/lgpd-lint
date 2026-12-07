@@ -246,7 +246,8 @@ func TestV11BugHunterRegressions(t *testing.T) {
 	}
 
 	// 10. Low-variety placeholder high-precision token rejected
-	if got := FindPaymentGatewayTokens("STRIPE_WH=whsec_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"); len(got) != 0 {
+	dummyWhsec := "STRIPE_WH=" + "whsec" + "_" + strings.Repeat("x", 32)
+	if got := FindPaymentGatewayTokens(dummyWhsec); len(got) != 0 {
 		t.Fatalf("expected xxxxx placeholder whsec to be ignored, got %+v", got)
 	}
 }
