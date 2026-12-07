@@ -4,13 +4,15 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/url"
 	"strings"
 
 	"github.com/LuisHSalvadori/lgpd-lint/internal/detector"
 	"github.com/LuisHSalvadori/lgpd-lint/internal/scanner"
 )
 
-// FormatText writes a clean, human-readable terminal report.
+// FormatText writes a clean, human-readable terminal report, stripping ASCII
+// control / ANSI escape characters to prevent terminal spoofing.
 func FormatText(w io.Writer, res scanner.Result) error {
 	if len(res.Findings) == 0 {
 		_, err := fmt.Fprintf(w, "OK: nenhum risco LGPD encontrado (%d arquivos verificados).\n", res.FilesScanned)
@@ -23,10 +25,10 @@ func FormatText(w io.Writer, res scanner.Result) error {
 	counts := map[detector.Severity]int{}
 	for _, f := range res.Findings {
 		counts[f.Severity]++
-		fmt.Fprintf(&b, "[%s] %s (%s)\n", strings.ToUpper(string(f.Severity)), f.RuleID, f.RuleName)
-		fmt.Fprintf(&b, "  Local:  %s:%d:%d\n", f.File, f.Line, f.Column)
-		fmt.Fprintf(&b, "  Trecho: %s\n", f.Match)
-		fmt.Fprintf(&b, "  Aviso:  %s (%s)\n\n", f.Message, f.Article)
+		fmt.Fprintf(&b, "[%s] %s (%s)\n", strings.ToUpper(string(f.Severity)), f.RuleID, sanitizeTerminal(f.RuleName))
+		fmt.Fprintf(&b, "  Local:  %s:%d:%d\n", sanitizeTerminal(f.File), f.Line, f.Column)
+		fmt.Fprintf(&b, "  Trecho: %s\n", sanitizeTerminal(f.Match))
+		fmt.Fprintf(&b, "  Aviso:  %s (%s)\n\n", sanitizeTerminal(f.Message), sanitizeTerminal(f.Article))
 	}
 
 	fmt.Fprintf(&b, "Resumo: critical=%d high=%d medium=%d low=%d\n",
@@ -40,14 +42,29 @@ func FormatText(w io.Writer, res scanner.Result) error {
 	return err
 }
 
-// FormatJSON writes the scan result as pretty-printed JSON.
+func sanitizeTerminal(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, r := range s {
+		if r < 0x20 || r == 0x7f {
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
+// FormatJSON writes the scan result as pretty-printed JSON (always emitting [] for empty findings).
 func FormatJSON(w io.Writer, res scanner.Result) error {
+	if res.Findings == nil {
+		res.Findings = []detector.Finding{}
+	}
 	enc := json.NewEncoder(w)
 	enc.SetIndent("", "  ")
 	return enc.Encode(res)
 }
 
-// SARIF 2.1.0 minimal structs compatible with GitHub Code Scanning.
+// SARIF 2.1.0 structs compatible with GitHub Code Scanning.
 type sarifLog struct {
 	Version string     `json:"version"`
 	Schema  string     `json:"$schema"`
@@ -71,9 +88,21 @@ type sarifDriver struct {
 }
 
 type sarifRule struct {
-	ID               string       `json:"id"`
-	Name             string       `json:"name"`
-	ShortDescription sarifMessage `json:"shortDescription"`
+	ID                   string            `json:"id"`
+	Name                 string            `json:"name"`
+	ShortDescription     sarifMessage      `json:"shortDescription"`
+	FullDescription      sarifMessage      `json:"fullDescription"`
+	DefaultConfiguration sarifRuleConfig   `json:"defaultConfiguration"`
+	Properties           sarifRuleProps    `json:"properties"`
+}
+
+type sarifRuleConfig struct {
+	Level string `json:"level"`
+}
+
+type sarifRuleProps struct {
+	SecuritySeverity string   `json:"security-severity"`
+	Tags             []string `json:"tags"`
 }
 
 type sarifMessage struct {
@@ -82,6 +111,7 @@ type sarifMessage struct {
 
 type sarifResult struct {
 	RuleID    string          `json:"ruleId"`
+	RuleIndex int             `json:"ruleIndex"`
 	Level     string          `json:"level"`
 	Message   sarifMessage    `json:"message"`
 	Locations []sarifLocation `json:"locations"`
@@ -111,24 +141,41 @@ func FormatSARIF(w io.Writer, version string, res scanner.Result) error {
 	for _, r := range detector.Rules {
 		rules = append(rules, sarifRule{
 			ID:               r.ID,
-			Name:             r.Name,
-			ShortDescription: sarifMessage{Text: r.Description + " (" + r.Article + ")"},
+			Name:             r.Identifier,
+			ShortDescription: sarifMessage{Text: r.Name},
+			FullDescription:  sarifMessage{Text: r.Description + " (" + r.Article + ")"},
+			DefaultConfiguration: sarifRuleConfig{
+				Level: sarifLevel(r.Severity),
+			},
+			Properties: sarifRuleProps{
+				SecuritySeverity: r.SecuritySeverity,
+				Tags:             []string{"security", "privacy", "lgpd"},
+			},
 		})
 	}
 
 	results := make([]sarifResult, 0, len(res.Findings))
 	for _, f := range res.Findings {
+		idx := detector.RuleIndexByID(f.RuleID)
+		if idx < 0 {
+			idx = 0
+		}
+		col := f.Column
+		if col < 1 {
+			col = 1
+		}
 		results = append(results, sarifResult{
-			RuleID:  f.RuleID,
-			Level:   sarifLevel(f.Severity),
-			Message: sarifMessage{Text: fmt.Sprintf("%s [%s] (%s)", f.Message, f.Match, f.Article)},
+			RuleID:    f.RuleID,
+			RuleIndex: idx,
+			Level:     sarifLevel(f.Severity),
+			Message:   sarifMessage{Text: fmt.Sprintf("%s [%s] (%s)", f.Message, f.Match, f.Article)},
 			Locations: []sarifLocation{
 				{
 					PhysicalLocation: sarifPhysicalLocation{
-						ArtifactLocation: sarifArtifactLocation{URI: f.File},
+						ArtifactLocation: sarifArtifactLocation{URI: encodeSARIFURI(f.File)},
 						Region: sarifRegion{
 							StartLine:   f.Line,
-							StartColumn: f.Column,
+							StartColumn: col,
 						},
 					},
 				},
@@ -157,6 +204,17 @@ func FormatSARIF(w io.Writer, version string, res scanner.Result) error {
 	enc := json.NewEncoder(w)
 	enc.SetIndent("", "  ")
 	return enc.Encode(doc)
+}
+
+// encodeSARIFURI converts a file path to a forward-slash, RFC 3986 percent-encoded relative URI.
+func encodeSARIFURI(p string) string {
+	normalized := strings.ReplaceAll(p, `\`, "/")
+	normalized = strings.TrimPrefix(normalized, "./")
+	parts := strings.Split(normalized, "/")
+	for i, seg := range parts {
+		parts[i] = url.PathEscape(seg)
+	}
+	return strings.Join(parts, "/")
 }
 
 func sarifLevel(s detector.Severity) string {

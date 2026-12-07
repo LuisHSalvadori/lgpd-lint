@@ -102,6 +102,7 @@ go build -o lgpd-lint ./cmd/lgpd-lint
 
 ## Uso como GitHub Action
 
+### Verificação básica em Pull Requests
 Adicione em `.github/workflows/lgpd.yml`:
 
 ```yaml
@@ -116,11 +117,53 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Run lgpd-lint
-        uses: LuisHSalvadori/lgpd-lint@v0.2.0
+        uses: LuisHSalvadori/lgpd-lint@v0.3.0
         with:
           path: "."
           fail-on: "high"
 ```
+
+### Integração com GitHub Code Scanning (SARIF 2.1.0)
+```yaml
+name: LGPD Code Scanning
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  lgpd-sarif:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run lgpd-lint (SARIF)
+        uses: LuisHSalvadori/lgpd-lint@v0.3.0
+        with:
+          path: "."
+          format: "sarif"
+          out: "lgpd.sarif"
+          fail-on: "high"
+
+      - name: Upload SARIF para aba Security
+        if: always()
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: "lgpd.sarif"
+```
+
+### Inputs da Action
+
+| Input | Padrão | Descrição |
+| :--- | :--- | :--- |
+| `path` | `"."` | Diretório ou arquivo a ser escaneado |
+| `format` | `"text"` | Formato de saída: `text`, `json` ou `sarif` |
+| `out` | `""` | Caminho opcional para salvar o relatório (ex: `lgpd.sarif`) |
+| `min-severity` | `"low"` | Severidade mínima reportada: `low`, `medium`, `high`, `critical` |
+| `fail-on` | `"high"` | Severidade mínima para falhar o pipeline (`none` para apenas alertar) |
+| `no-logs` | `"false"` | Desativa a detecção de logs sensíveis (`LGPD006`) |
 
 ---
 
@@ -130,7 +173,9 @@ O arquivo [`skills/lgpd-lint/SKILL.md`](skills/lgpd-lint/SKILL.md) segue o padr�
 
 ---
 
-## Aviso Legal
+## Alinhamento Regulatório e Aviso Legal
+
+As referências das regras seguem a **LGPD (Lei nº 13.709/2018 — Art. 5º I/II, Art. 6º III, Art. 46)** e a **Resolução CD/ANPD nº 15/2024 (RCIS)** sobre incidentes de segurança.
 
 O `lgpd-lint` é uma ferramenta **técnica open-source** voltada para ajudar desenvolvedores a identificar e reduzir riscos de exposição de dados pessoais. Ele **não substitui** consultoria jurídica, auditoria formal ou um Encarregado de Dados (DPO).
 

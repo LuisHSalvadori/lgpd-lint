@@ -100,3 +100,24 @@ func TestIgnoreRecursiveGlobAndNegation(t *testing.T) {
 		t.Fatalf("expected only negated a/testdata/keep.csv finding, got: %+v", res.Findings)
 	}
 }
+
+func TestIgnoreUTF8RootAnchorAndDirWithoutSlash(t *testing.T) {
+	m := NewIgnoreMatcher([]string{
+		"\uFEFFrelatórios/*.csv",
+		"/root_only.csv",
+		"fixtures",
+		"!other/keep.csv",
+	})
+	if !m.Match("relatórios/dados.csv", false) {
+		t.Fatal("expected UTF-8 pattern relatórios/*.csv to match")
+	}
+	if !m.Match("root_only.csv", false) {
+		t.Fatal("expected /root_only.csv to match at root")
+	}
+	if m.Match("sub/root_only.csv", false) {
+		t.Fatal("expected /root_only.csv NOT to match in subdirectory")
+	}
+	if !m.Match("fixtures/leak.csv", false) {
+		t.Fatal("expected dir rule without trailing slash to ignore child file even when negation exists")
+	}
+}

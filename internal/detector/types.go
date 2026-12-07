@@ -46,11 +46,13 @@ func ParseSeverity(s string) (Severity, bool) {
 
 // Rule describes a single LGPD detection rule.
 type Rule struct {
-	ID          string   `json:"id"`
-	Name        string   `json:"name"`
-	Severity    Severity `json:"severity"`
-	Description string   `json:"description"`
-	Article     string   `json:"article"`
+	ID               string   `json:"id"`
+	Identifier       string   `json:"identifier"` // SARIF 2.1.0 identifier (no spaces)
+	Name             string   `json:"name"`
+	Severity         Severity `json:"severity"`
+	SecuritySeverity string   `json:"security_severity"` // CVSS-like 0.0-10.0 score for GitHub Code Scanning
+	Description      string   `json:"description"`
+	Article          string   `json:"article"`
 }
 
 // Finding represents a detected LGPD risk in a file.
@@ -60,76 +62,95 @@ type Finding struct {
 	Severity Severity `json:"severity"`
 	File     string   `json:"file"`
 	Line     int      `json:"line"`
-	Column   int      `json:"column"`
-	Match    string   `json:"match"` // Redacted preview of the match (never leaks full raw PII)
+	Column   int      `json:"column"` // 1-based Unicode character column
+	Match    string   `json:"match"`  // Redacted preview (never leaks raw PII)
 	Message  string   `json:"message"`
 	Article  string   `json:"article"`
 }
 
-// Rules is the catalog of all built-in LGPD detection rules.
+// Rules is the catalog of all built-in LGPD detection rules aligned with
+// Lei nº 13.709/2018 (LGPD) and Resolução CD/ANPD nº 15/2024 (RCIS).
 var Rules = []Rule{
 	{
-		ID:          "LGPD001",
-		Name:        "CPF Exposto",
-		Severity:    SeverityHigh,
-		Description: "Número de CPF válido encontrado em texto plano.",
-		Article:     "LGPD Art. 5º, I e Art. 46",
+		ID:               "LGPD001",
+		Identifier:       "ExposedBrazilianCPF",
+		Name:             "CPF Exposto",
+		Severity:         SeverityHigh,
+		SecuritySeverity: "7.5",
+		Description:      "Número de CPF válido encontrado em texto plano.",
+		Article:          "LGPD Art. 5º, I e Art. 46",
 	},
 	{
-		ID:          "LGPD002",
-		Name:        "CNPJ Exposto",
-		Severity:    SeverityMedium,
-		Description: "Número de CNPJ válido encontrado em texto plano.",
-		Article:     "LGPD Art. 46 (Segurança de Dados)",
+		ID:               "LGPD002",
+		Identifier:       "ExposedBrazilianCNPJ",
+		Name:             "CNPJ Exposto",
+		Severity:         SeverityMedium,
+		SecuritySeverity: "5.0",
+		Description:      "Número de CNPJ válido encontrado em texto plano.",
+		Article:          "LGPD Art. 46 (Segurança de Dados)",
 	},
 	{
-		ID:          "LGPD003",
-		Name:        "Cartão de Crédito Exposto",
-		Severity:    SeverityCritical,
-		Description: "Número de cartão de crédito válido (Luhn) encontrado em texto plano.",
-		Article:     "LGPD Art. 46 e PCI-DSS",
+		ID:               "LGPD003",
+		Identifier:       "ExposedCreditCard",
+		Name:             "Cartão de Crédito Exposto",
+		Severity:         SeverityCritical,
+		SecuritySeverity: "9.1",
+		Description:      "Número de cartão de crédito válido (Luhn) encontrado em texto plano.",
+		Article:          "LGPD Art. 46, Resolução CD/ANPD nº 15/2024 e PCI-DSS",
 	},
 	{
-		ID:          "LGPD004",
-		Name:        "E-mail Pessoal Exposto",
-		Severity:    SeverityLow,
-		Description: "Endereço de e-mail potencialmente pessoal encontrado em texto plano.",
-		Article:     "LGPD Art. 5º, I",
+		ID:               "LGPD004",
+		Identifier:       "ExposedPersonalEmail",
+		Name:             "E-mail Pessoal Exposto",
+		Severity:         SeverityLow,
+		SecuritySeverity: "3.1",
+		Description:      "Endereço de e-mail potencialmente pessoal encontrado em texto plano.",
+		Article:          "LGPD Art. 5º, I",
 	},
 	{
-		ID:          "LGPD005",
-		Name:        "Telefone Brasileiro Exposto",
-		Severity:    SeverityLow,
-		Description: "Número de telefone/celular brasileiro encontrado em texto plano.",
-		Article:     "LGPD Art. 5º, I",
+		ID:               "LGPD005",
+		Identifier:       "ExposedBrazilianPhone",
+		Name:             "Telefone Brasileiro Exposto",
+		Severity:         SeverityLow,
+		SecuritySeverity: "3.1",
+		Description:      "Número de telefone/celular brasileiro encontrado em texto plano.",
+		Article:          "LGPD Art. 5º, I",
 	},
 	{
-		ID:          "LGPD006",
-		Name:        "Log de Dado Sensível",
-		Severity:    SeverityHigh,
-		Description: "Possível impressão de dado pessoal ou credencial em log de aplicação.",
-		Article:     "LGPD Art. 6º, III (Necessidade) e Art. 46",
+		ID:               "LGPD006",
+		Identifier:       "SensitiveDataLogging",
+		Name:             "Log de Dado Sensível",
+		Severity:         SeverityHigh,
+		SecuritySeverity: "7.5",
+		Description:      "Possível impressão de dado pessoal, sensível ou credencial em log de aplicação.",
+		Article:          "LGPD Art. 5º, II, Art. 6º, III e Art. 46",
 	},
 	{
-		ID:          "LGPD007",
-		Name:        "CNH Exposta",
-		Severity:    SeverityHigh,
-		Description: "Número de CNH brasileira válido encontrado em contexto de habilitação.",
-		Article:     "LGPD Art. 5º, I e Art. 46",
+		ID:               "LGPD007",
+		Identifier:       "ExposedBrazilianCNH",
+		Name:             "CNH Exposta",
+		Severity:         SeverityHigh,
+		SecuritySeverity: "7.5",
+		Description:      "Número de CNH brasileira válido encontrado em contexto de habilitação.",
+		Article:          "LGPD Art. 5º, I e Art. 46",
 	},
 	{
-		ID:          "LGPD008",
-		Name:        "Chave ou Payload Pix Exposto",
-		Severity:    SeverityMedium,
-		Description: "Payload Pix EMV (Copia e Cola) ou chave aleatória Pix exposta.",
-		Article:     "LGPD Art. 5º, I e Art. 46",
+		ID:               "LGPD008",
+		Identifier:       "ExposedPixKeyOrPayload",
+		Name:             "Chave ou Payload Pix Exposto",
+		Severity:         SeverityMedium,
+		SecuritySeverity: "5.5",
+		Description:      "Payload Pix EMV (Copia e Cola) ou chave aleatória Pix exposta.",
+		Article:          "LGPD Art. 5º, I, Art. 46 e Resolução CD/ANPD nº 15/2024",
 	},
 	{
-		ID:          "LGPD009",
-		Name:        "Token de Gateway BR Exposto",
-		Severity:    SeverityCritical,
-		Description: "Chave de API/token de gateway de pagamento brasileiro (Mercado Pago, Asaas, Pagar.me) exposto.",
-		Article:     "LGPD Art. 46 (Segurança de Dados)",
+		ID:               "LGPD009",
+		Identifier:       "ExposedBrazilianGatewayToken",
+		Name:             "Token de Gateway BR Exposto",
+		Severity:         SeverityCritical,
+		SecuritySeverity: "9.8",
+		Description:      "Chave de API/token de gateway de pagamento brasileiro (Mercado Pago, Asaas, Pagar.me) exposto.",
+		Article:          "LGPD Art. 46 e Resolução CD/ANPD nº 15/2024",
 	},
 }
 
@@ -143,17 +164,26 @@ func RuleByID(id string) Rule {
 	return Rule{ID: id}
 }
 
-// RedactPreview returns a safe, partially masked preview so reports never leak full PII.
+// RuleIndexByID returns the 0-based index of a rule in Rules (or -1 if not found).
+func RuleIndexByID(id string) int {
+	for i, r := range Rules {
+		if r.ID == id {
+			return i
+		}
+	}
+	return -1
+}
+
+// RedactPreview returns a safe, UTF-8 rune-aware partially masked preview
+// so reports never leak full PII or split multi-byte characters.
 func RedactPreview(raw string) string {
-	n := len(raw)
-	if n <= 4 {
+	runes := []rune(raw)
+	n := len(runes)
+	if n <= 6 {
 		return strings.Repeat("*", n)
 	}
-	if n <= 8 {
-		return raw[:2] + strings.Repeat("*", n-4) + raw[n-2:]
+	if n <= 12 {
+		return string(runes[:1]) + strings.Repeat("*", n-2) + string(runes[n-1:])
 	}
-	if n > 24 {
-		return raw[:6] + "..." + strings.Repeat("*", 6) + "..." + raw[n-4:]
-	}
-	return raw[:3] + strings.Repeat("*", n-5) + raw[n-2:]
+	return string(runes[:2]) + strings.Repeat("*", 6) + string(runes[n-2:])
 }

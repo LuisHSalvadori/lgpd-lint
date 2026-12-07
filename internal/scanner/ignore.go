@@ -4,21 +4,20 @@ import (
 	"bufio"
 	"os"
 	"path"
-	"path/filepath"
 	"regexp"
 	"strings"
 )
 
 type ignoreRule struct {
-	negated bool
-	dirOnly bool
-	raw     string
-	re      *regexp.Regexp
-	hasSlash bool
+	negated  bool
+	dirOnly  bool
+	anchored bool // true if pattern had a leading '/' or internal '/'
+	raw      string
+	re       *regexp.Regexp
 }
 
 // IgnoreMatcher evaluates .lgpdignore rules in order (last match wins),
-// supporting recursive ** globs, directory rules (dir/), and !negation.
+// supporting UTF-8 paths, recursive ** globs, root-anchored /rules, directory rules (dir/), and !negation.
 type IgnoreMatcher struct {
 	rules []ignoreRule
 }
@@ -42,7 +41,10 @@ func LoadIgnoreFile(ignorePath string) *IgnoreMatcher {
 // NewIgnoreMatcher compiles a slice of .lgpdignore pattern lines.
 func NewIgnoreMatcher(lines []string) *IgnoreMatcher {
 	var rules []ignoreRule
-	for _, raw := range lines {
+	for i, raw := range lines {
+		if i == 0 {
+			raw = strings.TrimPrefix(raw, "\uFEFF")
+		}
 		line := strings.TrimSpace(raw)
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
@@ -55,18 +57,25 @@ func NewIgnoreMatcher(lines []string) *IgnoreMatcher {
 				continue
 			}
 		}
-		line = filepath.ToSlash(line)
+		// Normalize Windows backslashes regardless of host OS
+		line = strings.ReplaceAll(line, `\`, "/")
 		dirOnly := strings.HasSuffix(line, "/")
 		line = strings.TrimSuffix(line, "/")
-		line = strings.TrimPrefix(line, "/")
 
+		leadingSlash := strings.HasPrefix(line, "/")
+		line = strings.TrimPrefix(line, "/")
+		if line == "" {
+			continue
+		}
+
+		anchored := leadingSlash || strings.Contains(line, "/")
 		re := globToRegex(line)
 		rules = append(rules, ignoreRule{
 			negated:  negated,
 			dirOnly:  dirOnly,
+			anchored: anchored,
 			raw:      line,
 			re:       re,
-			hasSlash: strings.Contains(line, "/"),
 		})
 	}
 	return &IgnoreMatcher{rules: rules}
@@ -91,13 +100,13 @@ func (m *IgnoreMatcher) Match(relPath string, isDir bool) bool {
 	if m == nil || len(m.rules) == 0 {
 		return false
 	}
-	relPath = filepath.ToSlash(relPath)
+	relPath = strings.ReplaceAll(relPath, `\`, "/")
+	relPath = strings.TrimPrefix(relPath, "./")
 	base := path.Base(relPath)
 
 	ignored := false
 	for _, r := range m.rules {
 		if r.dirOnly && !isDir {
-			// Also ignore files inside a directory matched by a dirOnly rule
 			if matchesDirPrefix(r, relPath) {
 				ignored = !r.negated
 			}
@@ -105,10 +114,15 @@ func (m *IgnoreMatcher) Match(relPath string, isDir bool) bool {
 		}
 
 		matched := false
-		if r.hasSlash {
+		if r.anchored {
 			matched = r.re.MatchString(relPath)
 		} else {
 			matched = r.re.MatchString(base) || r.re.MatchString(relPath)
+		}
+		// If a non-negated rule matched a parent directory (with or without trailing '/'),
+		// child files inside that directory are also ignored unless later un-ignored.
+		if !matched && !isDir && matchesDirPrefix(r, relPath) {
+			matched = true
 		}
 		if matched {
 			ignored = !r.negated
@@ -121,7 +135,7 @@ func matchesDirPrefix(r ignoreRule, relPath string) bool {
 	parts := strings.Split(relPath, "/")
 	for i := 0; i < len(parts)-1; i++ {
 		prefix := strings.Join(parts[:i+1], "/")
-		if r.hasSlash {
+		if r.anchored {
 			if r.re.MatchString(prefix) {
 				return true
 			}
@@ -134,15 +148,15 @@ func matchesDirPrefix(r ignoreRule, relPath string) bool {
 	return false
 }
 
-// globToRegex converts a gitignore-style glob supporting *, ?, and ** into a regexp.
+// globToRegex converts a gitignore-style glob supporting UTF-8 runes, *, ?, and ** into a regexp.
 func globToRegex(glob string) *regexp.Regexp {
+	runes := []rune(glob)
 	var b strings.Builder
 	b.WriteString("^")
-	for i := 0; i < len(glob); i++ {
-		if glob[i] == '*' {
-			if i+1 < len(glob) && glob[i+1] == '*' {
-				// Handle "**/": matches zero or more directories
-				if i+2 < len(glob) && glob[i+2] == '/' {
+	for i := 0; i < len(runes); i++ {
+		if runes[i] == '*' {
+			if i+1 < len(runes) && runes[i+1] == '*' {
+				if i+2 < len(runes) && runes[i+2] == '/' {
 					b.WriteString("(?:.+/)?")
 					i += 2
 				} else {
@@ -152,10 +166,10 @@ func globToRegex(glob string) *regexp.Regexp {
 			} else {
 				b.WriteString("[^/]*")
 			}
-		} else if glob[i] == '?' {
+		} else if runes[i] == '?' {
 			b.WriteString("[^/]")
 		} else {
-			b.WriteString(regexp.QuoteMeta(string(glob[i])))
+			b.WriteString(regexp.QuoteMeta(string(runes[i])))
 		}
 	}
 	b.WriteString("$")

@@ -19,8 +19,6 @@ var ignoredEmailDomains = map[string]bool{
 	"example.com.br":           true,
 	"exemplo.com.br":           true,
 	"test.com":                 true,
-	"localhost":                true,
-	"invalid":                  true,
 	"users.noreply.github.com": true,
 }
 
@@ -51,6 +49,11 @@ func isIgnoredEmail(email string) bool {
 	if ignoredEmailDomains[domain] {
 		return true
 	}
+	for ignored := range ignoredEmailDomains {
+		if strings.HasSuffix(domain, "."+ignored) {
+			return true
+		}
+	}
 	if strings.HasPrefix(local, "noreply") || strings.HasPrefix(local, "no-reply") {
 		return true
 	}
@@ -63,7 +66,8 @@ func FindBRPhones(line string) []RawMatch {
 	locs := brPhoneRegex.FindAllStringIndex(line, -1)
 	for _, loc := range locs {
 		start, end := loc[0], loc[1]
-		if !hasDigitBoundary(line, start, end) {
+		// Require non-alphanumeric boundaries so hex/UUID substrings like "f1198765-4321-4abc" never match
+		if !hasPhoneBoundary(line, start, end) {
 			continue
 		}
 		candidate := line[start:end]
@@ -82,4 +86,18 @@ func FindBRPhones(line string) []RawMatch {
 		}
 	}
 	return matches
+}
+
+func isASCIIAlnum(b byte) bool {
+	return isDigit(b) || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
+}
+
+func hasPhoneBoundary(s string, start, end int) bool {
+	if start > 0 && (isASCIIAlnum(s[start-1]) || s[start-1] == '-') {
+		return false
+	}
+	if end < len(s) && (isASCIIAlnum(s[end]) || s[end] == '-') {
+		return false
+	}
+	return true
 }

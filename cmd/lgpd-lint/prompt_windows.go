@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"strings"
 	"syscall"
 	"unsafe"
@@ -28,14 +29,37 @@ func readHiddenPassphrase(prompt string, stderr io.Writer) (string, error) {
 		return "", fmt.Errorf("terminal interativo não disponível (%v)", err)
 	}
 
-	fmt.Fprint(stderr, prompt)
-	newMode := mode &^ enableEchoInput
-	procSetConsoleMode.Call(uintptr(handle), uintptr(newMode))
+	restore := func() {
+		_, _, _ = procSetConsoleMode.Call(uintptr(handle), uintptr(mode))
+	}
+
+	sigCh := make(chan os.Signal, 1)
+	signal.Notify(sigCh, os.Interrupt)
+	doneCh := make(chan struct{})
+	go func() {
+		select {
+		case <-sigCh:
+			restore()
+			fmt.Fprintln(stderr)
+			os.Exit(130)
+		case <-doneCh:
+		}
+	}()
 	defer func() {
-		procSetConsoleMode.Call(uintptr(handle), uintptr(mode))
+		signal.Stop(sigCh)
+		close(doneCh)
+	}()
+
+	newMode := mode &^ enableEchoInput
+	if r2, _, setErr := procSetConsoleMode.Call(uintptr(handle), uintptr(newMode)); r2 == 0 {
+		return "", fmt.Errorf("não foi possível ocultar entrada no console (%v)", setErr)
+	}
+	defer func() {
+		restore()
 		fmt.Fprintln(stderr)
 	}()
 
+	fmt.Fprint(stderr, prompt)
 	reader := bufio.NewReader(os.Stdin)
 	line, readErr := reader.ReadString('\n')
 	if readErr != nil && readErr != io.EOF {

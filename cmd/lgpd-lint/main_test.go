@@ -97,3 +97,49 @@ func TestCLIRulesAndUnknownCommand(t *testing.T) {
 		t.Fatalf("expected exit code 2 for unknown command, got %d", code)
 	}
 }
+
+func TestCLISecurityAndUXRegressions(t *testing.T) {
+	dir := t.TempDir()
+
+	// 1. Subcommand --help returns 0
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"scan", "--help"}, strings.NewReader(""), &stdout, &stderr); code != 0 {
+		t.Fatalf("expected exit code 0 for scan --help, got %d", code)
+	}
+
+	// 2. Invalid --format must NOT create stray --out file
+	stray := filepath.Join(dir, "stray.out")
+	stdout.Reset()
+	stderr.Reset()
+	if code := run([]string{"scan", dir, "--format", "xml", "--out", stray}, strings.NewReader(""), &stdout, &stderr); code != 2 {
+		t.Fatalf("expected exit code 2 for invalid format, got %d", code)
+	}
+	if _, err := os.Stat(stray); err == nil {
+		t.Fatal("stray output file was created despite invalid --format")
+	}
+
+	// 3. Conflicting --out and --in-place in mask must fail with code 2
+	stdout.Reset()
+	stderr.Reset()
+	if code := run([]string{"mask", "--in-place", "--out", stray, "any.csv"}, strings.NewReader(""), &stdout, &stderr); code != 2 {
+		t.Fatalf("expected exit code 2 for --in-place + --out, got %d", code)
+	}
+
+	// 4. "--" preserves positional filenames starting with "-"
+	dashFile := filepath.Join(dir, "-clientes.csv")
+	if err := os.WriteFile(dashFile, []byte("529.982.247-25\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	origWD, _ := os.Getwd()
+	_ = os.Chdir(dir)
+	defer func() { _ = os.Chdir(origWD) }()
+
+	stdout.Reset()
+	stderr.Reset()
+	if code := run([]string{"scan", "--format", "json", "--fail-on", "none", "--", "-clientes.csv"}, strings.NewReader(""), &stdout, &stderr); code != 0 {
+		t.Fatalf("expected exit code 0 scanning -clientes.csv after --, got %d (stderr: %s)", code, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), `"rule_id": "LGPD001"`) {
+		t.Fatalf("expected LGPD001 in output for -clientes.csv, got:\n%s", stdout.String())
+	}
+}

@@ -82,3 +82,34 @@ func TestSealUnsealValueWithSpaces(t *testing.T) {
 		t.Fatalf("expected quoted value with spaces to be preserved, got:\n%s", unsealed)
 	}
 }
+
+func TestSealAADPreventsKeySwapAndHandlesEnvEdgeCases(t *testing.T) {
+	env := "\uFEFF# Header comment\nexport DB_PASS=\"hello \\\"world\\\" # prod\" # inline\nAPP_NAME=demo\n"
+	pass := "chave-mestra"
+
+	sealed, count, err := SealEnv(env, pass, map[string]bool{"DB_PASS": true})
+	if err != nil || count != 1 {
+		t.Fatalf("SealEnv failed: count=%d err=%v", count, err)
+	}
+	if !strings.Contains(sealed, "export DB_PASS=ENC[AES256_GCM,v2,") {
+		t.Fatalf("expected v2 envelope with export prefix, got:\n%s", sealed)
+	}
+	if !strings.Contains(sealed, "# inline") {
+		t.Fatalf("expected inline comment to be preserved:\n%s", sealed)
+	}
+
+	// Round-trip must not double-escape quotes
+	unsealed, uCount, err := UnsealEnv(sealed, pass)
+	if err != nil || uCount != 1 {
+		t.Fatalf("UnsealEnv failed: count=%d err=%v", uCount, err)
+	}
+	if unsealed != env {
+		t.Fatalf("round-trip mismatch:\nwant:\n%q\ngot:\n%q", env, unsealed)
+	}
+
+	// Swap attack: move DB_PASS ciphertext to APP_NAME -> MUST fail GCM AAD verification!
+	swapped := strings.Replace(sealed, "export DB_PASS=", "export APP_NAME=", 1)
+	if _, _, err := UnsealEnv(swapped, pass); err == nil {
+		t.Fatal("SECURITY FAILURE: swapped ciphertext between keys decrypted without error!")
+	}
+}

@@ -2,10 +2,12 @@ package main
 
 import (
 	"bufio"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/LuisHSalvadori/lgpd-lint/internal/detector"
@@ -15,7 +17,7 @@ import (
 	"github.com/LuisHSalvadori/lgpd-lint/internal/seal"
 )
 
-const version = "0.2.0"
+const version = "0.3.0"
 
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
@@ -52,7 +54,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 }
 
 // reorderFlags moves flags before positional arguments so invocations like
-// "lgpd-lint scan . --format json" work naturally with Go's standard flag package.
+// "lgpd-lint scan . --format json" work naturally, while preserving "--"
+// so positional arguments starting with "-" cannot inject flags.
 func reorderFlags(args []string, boolFlags map[string]bool) []string {
 	var flags, positional []string
 	for i := 0; i < len(args); i++ {
@@ -74,7 +77,21 @@ func reorderFlags(args []string, boolFlags map[string]bool) []string {
 			positional = append(positional, arg)
 		}
 	}
-	return append(flags, positional...)
+	if len(positional) > 0 {
+		return append(append(flags, "--"), positional...)
+	}
+	return flags
+}
+
+func parseFlagSet(fs *flag.FlagSet, args []string, boolFlags map[string]bool) int {
+	reordered := reorderFlags(args, boolFlags)
+	if err := fs.Parse(reordered); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return 2
+	}
+	return -1 // continue execution
 }
 
 func runScan(args []string, stdout, stderr io.Writer) int {
@@ -87,20 +104,36 @@ func runScan(args []string, stdout, stderr io.Writer) int {
 	failOn := fs.String("fail-on", "high", "Severidade mínima para retornar exit code 1 (none para nunca falhar)")
 	noLogs := fs.Bool("no-logs", false, "Desativa a detecção de logs com variáveis sensíveis (LGPD006)")
 
-	reordered := reorderFlags(args, map[string]bool{"no-logs": true, "h": true, "help": true})
-	if err := fs.Parse(reordered); err != nil {
+	if rc := parseFlagSet(fs, args, map[string]bool{"no-logs": true, "h": true, "help": true}); rc >= 0 {
+		return rc
+	}
+
+	// Validate all flags up front before scanning or creating any output file
+	parsedMin, ok := detector.ParseSeverity(*minSev)
+	if !ok {
+		fmt.Fprintf(stderr, "Erro: --min-severity inválido: %q\n", *minSev)
 		return 2
+	}
+
+	fmtLower := strings.ToLower(strings.TrimSpace(*format))
+	if fmtLower != "text" && fmtLower != "json" && fmtLower != "sarif" {
+		fmt.Fprintf(stderr, "Erro: formato inválido %q (use text, json ou sarif)\n", *format)
+		return 2
+	}
+
+	failRank := 0
+	if !strings.EqualFold(*failOn, "none") {
+		failSev, ok := detector.ParseSeverity(*failOn)
+		if !ok {
+			fmt.Fprintf(stderr, "Erro: --fail-on inválido: %q\n", *failOn)
+			return 2
+		}
+		failRank = detector.SeverityRank(failSev)
 	}
 
 	target := "."
 	if fs.NArg() > 0 {
 		target = fs.Arg(0)
-	}
-
-	parsedMin, ok := detector.ParseSeverity(*minSev)
-	if !ok {
-		fmt.Fprintf(stderr, "Erro: --min-severity inválido: %q\n", *minSev)
-		return 2
 	}
 
 	opts := detector.Options{
@@ -116,7 +149,7 @@ func runScan(args []string, stdout, stderr io.Writer) int {
 
 	var out io.Writer = stdout
 	if *outFile != "" {
-		f, err := os.Create(*outFile)
+		f, err := os.OpenFile(*outFile, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
 		if err != nil {
 			fmt.Fprintf(stderr, "Erro ao criar arquivo de saída %q: %v\n", *outFile, err)
 			return 2
@@ -125,34 +158,24 @@ func runScan(args []string, stdout, stderr io.Writer) int {
 		out = f
 	}
 
-	switch strings.ToLower(*format) {
+	switch fmtLower {
 	case "text":
 		err = report.FormatText(out, res)
 	case "json":
 		err = report.FormatJSON(out, res)
 	case "sarif":
 		err = report.FormatSARIF(out, version, res)
-	default:
-		fmt.Fprintf(stderr, "Erro: formato inválido %q (use text, json ou sarif)\n", *format)
-		return 2
 	}
 	if err != nil {
 		fmt.Fprintf(stderr, "Erro ao gerar relatório: %v\n", err)
 		return 2
 	}
 
-	if strings.EqualFold(*failOn, "none") {
-		return 0
-	}
-	failSev, ok := detector.ParseSeverity(*failOn)
-	if !ok {
-		fmt.Fprintf(stderr, "Erro: --fail-on inválido: %q\n", *failOn)
-		return 2
-	}
-	failRank := detector.SeverityRank(failSev)
-	for _, f := range res.Findings {
-		if detector.SeverityRank(f.Severity) >= failRank {
-			return 1
+	if failRank > 0 {
+		for _, f := range res.Findings {
+			if detector.SeverityRank(f.Severity) >= failRank {
+				return 1
+			}
 		}
 	}
 	return 0
@@ -165,8 +188,11 @@ func runMask(args []string, stdout, stderr io.Writer) int {
 	outFile := fs.String("out", "", "Arquivo de saída (se omitido, imprime no stdout)")
 	inPlace := fs.Bool("in-place", false, "Sobrescreve o arquivo original com os dados mascarados")
 
-	reordered := reorderFlags(args, map[string]bool{"in-place": true, "h": true, "help": true})
-	if err := fs.Parse(reordered); err != nil {
+	if rc := parseFlagSet(fs, args, map[string]bool{"in-place": true, "h": true, "help": true}); rc >= 0 {
+		return rc
+	}
+	if *outFile != "" && *inPlace {
+		fmt.Fprintln(stderr, "Erro: não é possível usar --out e --in-place ao mesmo tempo")
 		return 2
 	}
 	if fs.NArg() == 0 {
@@ -192,7 +218,7 @@ func runMask(args []string, stdout, stderr io.Writer) int {
 		stats.Total(), stats.CPFs, stats.CNPJs, stats.CNHs, stats.Cards, stats.Emails, stats.Phones, stats.Pix, stats.Secrets)
 
 	if dest != "" {
-		if err := os.WriteFile(dest, []byte(masked), 0o600); err != nil {
+		if err := atomicWriteFile(dest, []byte(masked), 0o600); err != nil {
 			fmt.Fprintf(stderr, "Erro ao salvar %q: %v\n", dest, err)
 			return 2
 		}
@@ -214,9 +240,8 @@ func runSeal(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	passStdin := fs.Bool("passphrase-stdin", false, "Lê a senha mestre da entrada padrão (stdin)")
 	outFile := fs.String("out", "", "Arquivo de saída (se omitido, sobrescreve o arquivo de entrada)")
 
-	reordered := reorderFlags(args, map[string]bool{"passphrase-stdin": true, "h": true, "help": true})
-	if err := fs.Parse(reordered); err != nil {
-		return 2
+	if rc := parseFlagSet(fs, args, map[string]bool{"passphrase-stdin": true, "h": true, "help": true}); rc >= 0 {
+		return rc
 	}
 	if fs.NArg() == 0 {
 		fmt.Fprintln(stderr, "Uso: lgpd-lint seal [--keys VAR1,VAR2] [--passphrase-stdin] [--out .env.enc] <.env>")
@@ -251,12 +276,12 @@ func runSeal(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if dest == "" {
 		dest = inputPath
 	}
-	if err := os.WriteFile(dest, []byte(sealed), 0o600); err != nil {
+	if err := atomicWriteFile(dest, []byte(sealed), 0o600); err != nil {
 		fmt.Fprintf(stderr, "Erro ao salvar %q: %v\n", dest, err)
 		return 2
 	}
 
-	fmt.Fprintf(stdout, "OK: %d variável(is) criptografada(s) com AES-256-GCM -> %s\n", count, dest)
+	fmt.Fprintf(stdout, "OK: %d variável(is) criptografada(s) com AES-256-GCM (v2 AAD) -> %s\n", count, dest)
 	return 0
 }
 
@@ -268,9 +293,8 @@ func runUnseal(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	passStdin := fs.Bool("passphrase-stdin", false, "Lê a senha mestre da entrada padrão (stdin)")
 	outFile := fs.String("out", "", "Arquivo de saída (se omitido, sobrescreve o arquivo de entrada)")
 
-	reordered := reorderFlags(args, map[string]bool{"passphrase-stdin": true, "h": true, "help": true})
-	if err := fs.Parse(reordered); err != nil {
-		return 2
+	if rc := parseFlagSet(fs, args, map[string]bool{"passphrase-stdin": true, "h": true, "help": true}); rc >= 0 {
+		return rc
 	}
 	if fs.NArg() == 0 {
 		fmt.Fprintln(stderr, "Uso: lgpd-lint unseal [--passphrase-stdin] [--out .env] <.env.enc>")
@@ -304,13 +328,56 @@ func runUnseal(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if dest == "" {
 		dest = inputPath
 	}
-	if err := os.WriteFile(dest, []byte(unsealed), 0o600); err != nil {
+	if err := atomicWriteFile(dest, []byte(unsealed), 0o600); err != nil {
 		fmt.Fprintf(stderr, "Erro ao salvar %q: %v\n", dest, err)
 		return 2
 	}
 
 	fmt.Fprintf(stdout, "OK: %d variável(is) descriptografada(s) -> %s\n", count, dest)
 	return 0
+}
+
+// atomicWriteFile writes data to a temporary file in the destination directory
+// with restrictive permissions, syncs it, and atomically renames it into place.
+// Refuses to overwrite symlinks.
+func atomicWriteFile(dest string, data []byte, perm os.FileMode) error {
+	if fi, err := os.Lstat(dest); err == nil {
+		if fi.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("recusado: destino %q é um symlink", dest)
+		}
+	}
+
+	dir := filepath.Dir(dest)
+	tmp, err := os.CreateTemp(dir, ".lgpd-lint-tmp-*")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	_ = os.Chmod(tmpPath, perm)
+
+	if err := os.Rename(tmpPath, dest); err != nil {
+		return err
+	}
+	cleanup = false
+	return nil
 }
 
 func runRules(stdout io.Writer) int {
@@ -323,7 +390,7 @@ func runRules(stdout io.Writer) int {
 
 func resolvePassphrase(flagVal string, fromStdin bool, stdin io.Reader, stderr io.Writer) (string, error) {
 	if flagVal != "" {
-		fmt.Fprintln(stderr, "Aviso de segurança: --passphrase pode ficar registrado no histórico do shell. Prefira LGPD_LINT_KEY, --passphrase-stdin ou o prompt interativo oculto.")
+		fmt.Fprintln(stderr, "Aviso de segurança: --passphrase fica visível no histórico do shell e na lista de processos. Prefira LGPD_LINT_KEY, --passphrase-stdin ou o prompt interativo oculto.")
 		return flagVal, nil
 	}
 	if fromStdin {
@@ -370,7 +437,7 @@ func printUsage(w io.Writer) {
 Uso:
   lgpd-lint scan   [flags] [caminho]   Escaneia código, CSV, JSON, SQL e logs em busca de riscos LGPD
   lgpd-lint mask   [flags] <arquivo>   Mascara PII brasileiro (CPF, CNPJ, CNH, cartão, e-mail, tel, Pix, tokens)
-  lgpd-lint seal   [flags] <.env>      Criptografa valores de variáveis .env com AES-256-GCM
+  lgpd-lint seal   [flags] <.env>      Criptografa valores de variáveis .env com AES-256-GCM (v2 AAD)
   lgpd-lint unseal [flags] <.env>      Descriptografa valores de variáveis .env
   lgpd-lint rules                      Lista todas as regras de detecção
   lgpd-lint version                    Exibe a versão

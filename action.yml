@@ -1,5 +1,5 @@
 name: "LGPD Lint"
-description: "Escaneia repositórios em busca de vazamentos de dados pessoais brasileiros (LGPD) 100% offline."
+description: "100% offline Brazilian PII & LGPD static scanner for code, logs, CSV, JSON, and SQL with SARIF 2.1.0 output."
 author: "LuisHSalvadori"
 branding:
   icon: "shield"
@@ -7,27 +7,27 @@ branding:
 
 inputs:
   path:
-    description: "Diretório ou arquivo a ser escaneado"
+    description: "Directory or file path to scan"
     required: false
     default: "."
   format:
-    description: "Formato de saída: text, json ou sarif"
+    description: "Output format: text, json, or sarif"
     required: false
     default: "text"
   out:
-    description: "Arquivo opcional para salvar o relatório (ex: lgpd.sarif)"
+    description: "Optional file path to write the report (e.g., lgpd.sarif)"
     required: false
     default: ""
   min-severity:
-    description: "Severidade mínima reportada: low, medium, high, critical"
+    description: "Minimum severity to report: low, medium, high, or critical"
     required: false
     default: "low"
   fail-on:
-    description: "Severidade mínima para falhar o pipeline (use 'none' para apenas alertar)"
+    description: "Minimum severity that fails the workflow (use 'none' to warn only)"
     required: false
     default: "high"
   no-logs:
-    description: "Desativa a detecção de logs com variáveis sensíveis (LGPD006)"
+    description: "Disable sensitive logging detection (LGPD006)"
     required: false
     default: "false"
 
@@ -36,13 +36,10 @@ runs:
   image: "Dockerfile"
   args:
     - "scan"
-    - "--format"
-    - ${{ inputs.format }}
-    - "--min-severity"
-    - ${{ inputs.min-severity }}
-    - "--fail-on"
-    - ${{ inputs.fail-on }}
+    - "--format=${{ inputs.format }}"
+    - "--min-severity=${{ inputs.min-severity }}"
+    - "--fail-on=${{ inputs.fail-on }}"
     - "--no-logs=${{ inputs.no-logs }}"
-    - "--out"
-    - ${{ inputs.out }}
-    - ${{ inputs.path }}
+    - "--out=${{ inputs.out }}"
+    - "--"
+    - "${{ inputs.path }}"

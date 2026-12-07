@@ -1,0 +1,8 @@
+.git
+.github
+*.exe
+*.sarif
+README.md
+README.pt-BR.md
+skills
+LICENSE

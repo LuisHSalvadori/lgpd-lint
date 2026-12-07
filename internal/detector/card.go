@@ -1,10 +1,15 @@
 package detector
 
-import "regexp"
+import (
+	"regexp"
+	"strings"
+)
 
-// Matches 13 to 19 digits optionally separated by single spaces or hyphens,
-// always starting and ending with a digit.
-var cardRegex = regexp.MustCompile(`\d(?:[ -]?\d){12,18}`)
+// Matches standard credit card layouts:
+// - 13 to 19 contiguous digits, OR
+// - 4-4-4-4 / 4-6-5 / 4-4-4-4-3 groups separated consistently by spaces or hyphens.
+// This avoids false positives on ISO timestamps like "2026-01-02 15-30-42".
+var cardRegex = regexp.MustCompile(`(?:\d{4}[ -]\d{4}[ -]\d{4}[ -]\d{3,4}(?:[ -]\d{1,3})?|\d{4}[ -]\d{6}[ -]\d{5}|\d{13,19})`)
 
 // IsValidLuhn checks whether a string of digits passes the Luhn checksum algorithm.
 func IsValidLuhn(raw string) bool {
@@ -13,6 +18,11 @@ func IsValidLuhn(raw string) bool {
 		return false
 	}
 	if allSameDigit(digits) {
+		return false
+	}
+
+	// Reject mixed space + hyphen formatting (e.g. date + time)
+	if strings.Contains(raw, " ") && strings.Contains(raw, "-") {
 		return false
 	}
 
@@ -48,6 +58,10 @@ func FindCreditCards(line string) []RawMatch {
 			continue
 		}
 		candidate := line[start:end]
+		// Do not misclassify an unformatted 14-digit valid CNPJ as a credit card
+		if len(candidate) == 14 && IsValidCNPJ(candidate) {
+			continue
+		}
 		if IsValidLuhn(candidate) {
 			matches = append(matches, RawMatch{
 				Start: start,

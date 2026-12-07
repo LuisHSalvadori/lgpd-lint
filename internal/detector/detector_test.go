@@ -1,6 +1,9 @@
 package detector
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestIsValidCPF(t *testing.T) {
 	valid := []string{
@@ -172,5 +175,62 @@ func TestPixAndBRGatewayTokens(t *testing.T) {
 		if got := FindBRGatewayTokens("KEY=" + tok); len(got) != 1 {
 			t.Fatalf("expected 1 gateway token finding for %s, got %d", tok[:8], len(got))
 		}
+	}
+}
+
+func TestRegressionAuditFindings(t *testing.T) {
+	// 1. PT-BR words containing "rg" or "pis" must NOT trigger LGPD006
+	if got := FindSensitiveLogs(`console.log("órgão emissor e lápis")`); len(got) != 0 {
+		t.Fatalf("PT-BR words órgão/lápis falsely triggered LGPD006: %+v", got)
+	}
+
+	// 2. LGPD006 must redact literal PII inside quoted strings
+	f := ScanLine("app.js", 1, `console.log("529.982.247-25", user.cpf)`, DefaultOptions())
+	for _, finding := range f {
+		if finding.RuleID == "LGPD006" && strings.Contains(finding.Match, "529.982.247-25") {
+			t.Fatalf("LGPD006 leaked raw PII in preview: %s", finding.Match)
+		}
+	}
+
+	// 3. lgpd-lint:ignore on closing paren of multi-line log must not desync LogTracker
+	var lt LogTracker
+	_ = ScanLineWithTracker("a.js", 1, `console.log(`, DefaultOptions(), &lt)
+	_ = ScanLineWithTracker("a.js", 2, `  user.cpf // lgpd-lint:ignore`, DefaultOptions(), &lt)
+	_ = ScanLineWithTracker("a.js", 3, `) // lgpd-lint:ignore`, DefaultOptions(), &lt)
+	if got := ScanLineWithTracker("a.js", 4, `const x = user.password;`, DefaultOptions(), &lt); len(got) != 0 {
+		t.Fatalf("LogTracker desynced after ignored closing paren: %+v", got)
+	}
+
+	// 4. Unformatted valid CNPJ that passes Luhn must NOT be classified as Credit Card
+	if got := FindCreditCards("30000000000152"); len(got) != 0 {
+		t.Fatalf("valid CNPJ misclassified as credit card: %+v", got)
+	}
+
+	// 5. ISO timestamp must NOT match Credit Card
+	if got := FindCreditCards("2026-01-02 15-30-42"); len(got) != 0 {
+		t.Fatalf("timestamp misclassified as credit card: %+v", got)
+	}
+
+	// 6. UUID must NOT match Brazilian phone
+	if got := FindBRPhones(`id = "f1198765-4321-4abc-8def-1234567890ab"`); len(got) != 0 {
+		t.Fatalf("UUID falsely matched as BR phone: %+v", got)
+	}
+
+	// 7. Uppercase BR.GOV.BCB.PIX must match and NOT swallow trailing whitespace/fields
+	pixLine := "pix=00020126580014BR.GOV.BCB.PIX0136123e4567890123 user=admin"
+	pixMatches := FindPix(pixLine)
+	if len(pixMatches) != 1 || strings.Contains(pixMatches[0].Value, "user") {
+		t.Fatalf("unexpected Pix match: %+v", pixMatches)
+	}
+
+	// 8. RedactPreview must preserve valid UTF-8 on multi-byte runes
+	if prev := RedactPreview("ação"); prev != "****" {
+		t.Fatalf("expected **** for 4-rune UTF-8 string, got %q", prev)
+	}
+
+	// 9. Rune-based Column calculation on lines with accents
+	accentFindings := ScanLine("a.csv", 1, "João,529.982.247-25", DefaultOptions())
+	if len(accentFindings) != 1 || accentFindings[0].Column != 6 {
+		t.Fatalf("expected rune column 6, got %+v", accentFindings)
 	}
 }

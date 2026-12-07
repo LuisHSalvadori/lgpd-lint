@@ -3,6 +3,7 @@ package scanner
 import (
 	"bufio"
 	"bytes"
+	"errors"
 	"io"
 	"io/fs"
 	"os"
@@ -47,30 +48,44 @@ type Result struct {
 	Findings     []detector.Finding `json:"findings"`
 }
 
-// ScanPath scans a single file or recursively scans a directory.
-// If a .lgpdignore file exists in the root directory, its glob patterns (including ** and !negation) are respected.
+// ScanPath scans a single regular file or recursively scans a directory.
+// Symlinks, FIFOs, sockets, and device files are skipped to prevent root-escape and blocking DoS.
+// If a .lgpdignore file exists in the root directory, its rules (including ** and !negation) are respected.
 func ScanPath(root string, opts detector.Options) (Result, error) {
-	var res Result
+	res := Result{
+		Findings: []detector.Finding{},
+	}
 
-	info, err := os.Stat(root)
+	info, err := os.Lstat(root)
 	if err != nil {
 		return res, err
 	}
 
+	// Reject symlinks and special files on single-path invocation
+	if info.Mode()&os.ModeSymlink != 0 {
+		return res, errors.New("recusado: caminhos simbólicos (symlinks) não são seguidos por segurança")
+	}
+
 	if !info.IsDir() {
-		findings, scanned, err := scanFile(root, root, opts)
+		if !info.Mode().IsRegular() || info.Size() == 0 || info.Size() > maxFileSizeBytes {
+			return res, nil
+		}
+		display := normalizeDisplayPath(root)
+		findings, scanned, err := scanFile(root, display, opts)
 		if err != nil {
 			return res, err
 		}
 		if scanned {
 			res.FilesScanned = 1
 		}
-		res.Findings = findings
+		res.Findings = append(res.Findings, findings...)
 		return res, nil
 	}
 
 	matcher := LoadIgnoreFile(filepath.Join(root, ".lgpdignore"))
 	canSkipIgnoredDirs := !matcher.HasNegation()
+	cleanRoot := filepath.Clean(root)
+	preservePrefix := cleanRoot != "." && !filepath.IsAbs(cleanRoot)
 
 	err = filepath.WalkDir(root, func(p string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
@@ -95,6 +110,11 @@ func ScanPath(root string, opts detector.Options) (Result, error) {
 			return nil
 		}
 
+		// Skip symlinks, FIFOs, sockets, and device files
+		if !d.Type().IsRegular() {
+			return nil
+		}
+
 		if matcher.Match(rel, false) {
 			return nil
 		}
@@ -109,18 +129,31 @@ func ScanPath(root string, opts detector.Options) (Result, error) {
 			return nil
 		}
 
-		findings, scanned, err := scanFile(p, rel, opts)
-		if err != nil {
-			return nil
+		display := rel
+		if preservePrefix {
+			display = filepath.ToSlash(filepath.Join(cleanRoot, filepath.FromSlash(rel)))
 		}
+
+		findings, scanned, err := scanFile(p, display, opts)
 		if scanned {
 			res.FilesScanned++
 		}
-		res.Findings = append(res.Findings, findings...)
+		// Keep any findings already collected even if a later line exceeded buffer limits
+		if len(findings) > 0 {
+			res.Findings = append(res.Findings, findings...)
+		}
+		if err != nil && !errors.Is(err, bufio.ErrTooLong) {
+			return nil
+		}
 		return nil
 	})
 
 	return res, err
+}
+
+func normalizeDisplayPath(p string) string {
+	s := filepath.ToSlash(filepath.Clean(p))
+	return strings.TrimPrefix(s, "./")
 }
 
 func scanFile(absPath, displayPath string, opts detector.Options) ([]detector.Finding, bool, error) {
@@ -129,6 +162,12 @@ func scanFile(absPath, displayPath string, opts detector.Options) ([]detector.Fi
 		return nil, false, err
 	}
 	defer f.Close()
+
+	// Re-verify opened handle is a regular file within size limits (TOCTOU guard)
+	fi, err := f.Stat()
+	if err != nil || !fi.Mode().IsRegular() || fi.Size() == 0 || fi.Size() > maxFileSizeBytes {
+		return nil, false, nil
+	}
 
 	// Check first 512 bytes for null bytes to skip binary files
 	header := make([]byte, 512)

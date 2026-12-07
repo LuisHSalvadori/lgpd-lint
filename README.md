@@ -71,8 +71,8 @@ Example:
 
 ---
 
-### 3. `seal` / `unseal` — Selective `.env` encryption (AES-256-GCM)
-Encrypts only selected **values** inside `.env` files while keeping variable names and comments readable in Git. Uses **AES-256-GCM** + **PBKDF2-HMAC-SHA256** (600,000 iterations, random 16-byte salt and 12-byte nonce per value):
+### 3. `seal` / `unseal` — Selective `.env` encryption (AES-256-GCM + AAD)
+Encrypts only selected **values** inside `.env` files while keeping variable names, `export` prefixes, and comments readable in Git. Uses **AES-256-GCM** with **key-bound AAD** (preventing ciphertext swapping between keys) + **PBKDF2-HMAC-SHA256** (600,000 iterations, random 16-byte salt and 12-byte nonce per value):
 
 ```bash
 # Interactive hidden passphrase prompt (no shell history leak)
@@ -103,6 +103,7 @@ go build -o lgpd-lint ./cmd/lgpd-lint
 
 ## GitHub Action Usage
 
+### Basic PR Check
 Add `.github/workflows/lgpd.yml`:
 
 ```yaml
@@ -117,11 +118,53 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Run lgpd-lint
-        uses: LuisHSalvadori/lgpd-lint@v0.2.0
+        uses: LuisHSalvadori/lgpd-lint@v0.3.0
         with:
           path: "."
           fail-on: "high"
 ```
+
+### GitHub Code Scanning (SARIF 2.1.0 Upload)
+```yaml
+name: LGPD Code Scanning
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  lgpd-sarif:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run lgpd-lint (SARIF)
+        uses: LuisHSalvadori/lgpd-lint@v0.3.0
+        with:
+          path: "."
+          format: "sarif"
+          out: "lgpd.sarif"
+          fail-on: "high"
+
+      - name: Upload SARIF to GitHub Security
+        if: always()
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: "lgpd.sarif"
+```
+
+### Action Inputs
+
+| Input | Default | Description |
+| :--- | :--- | :--- |
+| `path` | `"."` | Directory or file path to scan |
+| `format` | `"text"` | Output format: `text`, `json`, or `sarif` |
+| `out` | `""` | Optional file path to save the report (e.g., `lgpd.sarif`) |
+| `min-severity` | `"low"` | Minimum severity reported: `low`, `medium`, `high`, `critical` |
+| `fail-on` | `"high"` | Minimum severity to fail the workflow (`none` to warn only) |
+| `no-logs` | `"false"` | Disable sensitive logging detection (`LGPD006`) |
 
 ---
 
@@ -131,7 +174,9 @@ jobs:
 
 ---
 
-## Disclaimer
+## Regulatory Alignment & Disclaimer
+
+Rule metadata references **LGPD (Law No. 13.709/2018 — Art. 5º I/II, Art. 6º III, Art. 46)** and **ANPD Resolution CD/ANPD No. 15/2024 (RCIS)** on security incident criteria.
 
 `lgpd-lint` is an open-source **technical security tool** designed to help developers detect and mitigate personal data exposure risks. It does **not** replace legal counsel, formal compliance audits, or a Data Protection Officer (DPO).
 

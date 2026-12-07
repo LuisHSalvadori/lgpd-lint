@@ -14,17 +14,25 @@ import (
 )
 
 const (
-	encPrefix   = "ENC[AES256_GCM,v1,"
+	encPrefixV1 = "ENC[AES256_GCM,v1,"
+	encPrefixV2 = "ENC[AES256_GCM,v2,"
 	encSuffix   = "]"
 	saltSize    = 16
 	nonceSize   = 12
+	gcmTagSize  = 16
 	keySize     = 32 // AES-256
 	pbkdf2Iters = 600_000
 )
 
-// EncryptValue encrypts a single string using PBKDF2-HMAC-SHA256 + AES-256-GCM.
-// Output format: ENC[AES256_GCM,v1,<base64(salt||nonce||ciphertext)>]
+// EncryptValue encrypts a single string using PBKDF2-HMAC-SHA256 + AES-256-GCM (v2, unbound AAD).
 func EncryptValue(plaintext, passphrase string) (string, error) {
+	return EncryptValueWithAAD(plaintext, passphrase, nil)
+}
+
+// EncryptValueWithAAD encrypts plaintext and authenticates optional Additional Authenticated Data
+// (e.g. the .env key name) so ciphertext cannot be swapped between variables.
+// Output format: ENC[AES256_GCM,v2,<base64(salt||nonce||ciphertext)>]
+func EncryptValueWithAAD(plaintext, passphrase string, aad []byte) (string, error) {
 	if passphrase == "" {
 		return "", errors.New("passphrase cannot be empty")
 	}
@@ -38,6 +46,7 @@ func EncryptValue(plaintext, passphrase string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("failed to derive key: %w", err)
 	}
+	defer clear(key)
 
 	block, err := aes.NewCipher(key)
 	if err != nil {
@@ -53,18 +62,24 @@ func EncryptValue(plaintext, passphrase string) (string, error) {
 		return "", fmt.Errorf("failed to generate nonce: %w", err)
 	}
 
-	ciphertext := gcm.Seal(nil, nonce, []byte(plaintext), nil)
+	fullAAD := buildEnvelopeAAD(aad)
+	ciphertext := gcm.Seal(nil, nonce, []byte(plaintext), fullAAD)
 
 	payload := make([]byte, 0, saltSize+nonceSize+len(ciphertext))
 	payload = append(payload, salt...)
 	payload = append(payload, nonce...)
 	payload = append(payload, ciphertext...)
 
-	return encPrefix + base64.StdEncoding.EncodeToString(payload) + encSuffix, nil
+	return encPrefixV2 + base64.StdEncoding.EncodeToString(payload) + encSuffix, nil
 }
 
-// DecryptValue decrypts a string produced by EncryptValue.
+// DecryptValue decrypts a v1 or v2 string produced by EncryptValue.
 func DecryptValue(encoded, passphrase string) (string, error) {
+	return DecryptValueWithAAD(encoded, passphrase, nil)
+}
+
+// DecryptValueWithAAD decrypts a v2 (AAD-authenticated) or legacy v1 envelope.
+func DecryptValueWithAAD(encoded, passphrase string, aad []byte) (string, error) {
 	if passphrase == "" {
 		return "", errors.New("passphrase cannot be empty")
 	}
@@ -72,12 +87,25 @@ func DecryptValue(encoded, passphrase string) (string, error) {
 		return encoded, nil
 	}
 
-	b64 := strings.TrimSuffix(strings.TrimPrefix(encoded, encPrefix), encSuffix)
+	var b64 string
+	var authAAD []byte
+	switch {
+	case strings.HasPrefix(encoded, encPrefixV2):
+		b64 = strings.TrimSuffix(strings.TrimPrefix(encoded, encPrefixV2), encSuffix)
+		authAAD = buildEnvelopeAAD(aad)
+	case strings.HasPrefix(encoded, encPrefixV1):
+		b64 = strings.TrimSuffix(strings.TrimPrefix(encoded, encPrefixV1), encSuffix)
+		authAAD = nil // Legacy v1 had no AAD
+	default:
+		return "", errors.New("unsupported encryption envelope")
+	}
+
 	payload, err := base64.StdEncoding.DecodeString(b64)
 	if err != nil {
 		return "", fmt.Errorf("invalid base64 payload: %w", err)
 	}
-	if len(payload) < saltSize+nonceSize+1 {
+	// Verify minimum length (salt + nonce + 16-byte GCM tag) before spending PBKDF2 CPU
+	if len(payload) < saltSize+nonceSize+gcmTagSize {
 		return "", errors.New("encrypted payload is truncated or invalid")
 	}
 
@@ -89,6 +117,7 @@ func DecryptValue(encoded, passphrase string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("failed to derive key: %w", err)
 	}
+	defer clear(key)
 
 	block, err := aes.NewCipher(key)
 	if err != nil {
@@ -99,26 +128,48 @@ func DecryptValue(encoded, passphrase string) (string, error) {
 		return "", err
 	}
 
-	plaintext, err := gcm.Open(nil, nonce, ciphertext, nil)
+	plaintext, err := gcm.Open(nil, nonce, ciphertext, authAAD)
 	if err != nil {
-		return "", errors.New("decryption failed: wrong passphrase or tampered data")
+		return "", errors.New("decryption failed: wrong passphrase, swapped key, or tampered data")
 	}
-	return string(plaintext), nil
+	out := string(plaintext)
+	clear(plaintext)
+	return out, nil
 }
 
-// IsEncrypted reports whether a value is wrapped in the lgpd-lint ENC[...] envelope.
+func buildEnvelopeAAD(aad []byte) []byte {
+	const prefix = "AES256_GCM,v2:"
+	out := make([]byte, 0, len(prefix)+len(aad))
+	out = append(out, prefix...)
+	out = append(out, aad...)
+	return out
+}
+
+// IsEncrypted reports whether a value is wrapped in a v1 or v2 lgpd-lint ENC[...] envelope.
 func IsEncrypted(v string) bool {
-	return strings.HasPrefix(v, encPrefix) && strings.HasSuffix(v, encSuffix)
+	return (strings.HasPrefix(v, encPrefixV2) || strings.HasPrefix(v, encPrefixV1)) && strings.HasSuffix(v, encSuffix)
 }
 
 // SealEnv encrypts selected keys (or all non-empty keys if targetKeys is empty)
-// inside a .env file, keeping comments, blank lines, and variable names readable.
+// inside a .env file, binding each ciphertext to its variable name via AES-GCM AAD.
+// Handles UTF-8 BOM, "export KEY=VAL", quoted values with escapes, and inline comments.
 func SealEnv(content, passphrase string, targetKeys map[string]bool) (string, int, error) {
+	hasBOM := strings.HasPrefix(content, "\uFEFF")
+	if hasBOM {
+		content = strings.TrimPrefix(content, "\uFEFF")
+	}
+
 	lines := strings.Split(content, "\n")
 	sealedCount := 0
 
 	for i, rawLine := range lines {
-		line := strings.TrimRight(rawLine, "\r")
+		cr := ""
+		line := rawLine
+		if strings.HasSuffix(line, "\r") {
+			cr = "\r"
+			line = strings.TrimSuffix(line, "\r")
+		}
+
 		trimmed := strings.TrimSpace(line)
 		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
 			continue
@@ -129,39 +180,55 @@ func SealEnv(content, passphrase string, targetKeys map[string]bool) (string, in
 			continue
 		}
 
-		key := strings.TrimSpace(line[:eqIdx])
-		val := strings.TrimSpace(line[eqIdx+1:])
-		if val == "" || IsEncrypted(val) {
+		rawKeyPart := line[:eqIdx]
+		exportPrefix, key := parseEnvKey(rawKeyPart)
+		if key == "" {
+			continue
+		}
+
+		valPart, inlineComment := splitEnvValueAndComment(strings.TrimSpace(line[eqIdx+1:]))
+		if valPart == "" || IsEncrypted(valPart) {
 			continue
 		}
 		if len(targetKeys) > 0 && !targetKeys[key] {
 			continue
 		}
 
-		unquoted := unquoteEnvValue(val)
-		enc, err := EncryptValue(unquoted, passphrase)
+		unquoted := unquoteEnvValue(valPart)
+		enc, err := EncryptValueWithAAD(unquoted, passphrase, []byte(key))
 		if err != nil {
 			return "", sealedCount, fmt.Errorf("key %s: %w", key, err)
 		}
 
-		suffix := ""
-		if strings.HasSuffix(rawLine, "\r") {
-			suffix = "\r"
-		}
-		lines[i] = key + "=" + enc + suffix
+		lines[i] = exportPrefix + key + "=" + enc + inlineComment + cr
 		sealedCount++
 	}
 
-	return strings.Join(lines, "\n"), sealedCount, nil
+	out := strings.Join(lines, "\n")
+	if hasBOM {
+		out = "\uFEFF" + out
+	}
+	return out, sealedCount, nil
 }
 
-// UnsealEnv decrypts all ENC[...] values inside a .env file.
+// UnsealEnv decrypts all ENC[...] values inside a .env file, verifying key-bound AAD.
 func UnsealEnv(content, passphrase string) (string, int, error) {
+	hasBOM := strings.HasPrefix(content, "\uFEFF")
+	if hasBOM {
+		content = strings.TrimPrefix(content, "\uFEFF")
+	}
+
 	lines := strings.Split(content, "\n")
 	unsealedCount := 0
 
 	for i, rawLine := range lines {
-		line := strings.TrimRight(rawLine, "\r")
+		cr := ""
+		line := rawLine
+		if strings.HasSuffix(line, "\r") {
+			cr = "\r"
+			line = strings.TrimSuffix(line, "\r")
+		}
+
 		trimmed := strings.TrimSpace(line)
 		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
 			continue
@@ -172,44 +239,135 @@ func UnsealEnv(content, passphrase string) (string, int, error) {
 			continue
 		}
 
-		key := strings.TrimSpace(line[:eqIdx])
-		val := strings.TrimSpace(line[eqIdx+1:])
-		if !IsEncrypted(val) {
+		exportPrefix, key := parseEnvKey(line[:eqIdx])
+		if key == "" {
 			continue
 		}
 
-		dec, err := DecryptValue(val, passphrase)
+		valPart, inlineComment := splitEnvValueAndComment(strings.TrimSpace(line[eqIdx+1:]))
+		if !IsEncrypted(valPart) {
+			continue
+		}
+
+		dec, err := DecryptValueWithAAD(valPart, passphrase, []byte(key))
 		if err != nil {
 			return "", unsealedCount, fmt.Errorf("key %s: %w", key, err)
 		}
 
 		formatted := formatEnvValue(dec)
-		suffix := ""
-		if strings.HasSuffix(rawLine, "\r") {
-			suffix = "\r"
-		}
-		lines[i] = key + "=" + formatted + suffix
+		lines[i] = exportPrefix + key + "=" + formatted + inlineComment + cr
 		unsealedCount++
 	}
 
-	return strings.Join(lines, "\n"), unsealedCount, nil
+	out := strings.Join(lines, "\n")
+	if hasBOM {
+		out = "\uFEFF" + out
+	}
+	return out, unsealedCount, nil
+}
+
+// parseEnvKey extracts an optional "export " prefix and the clean variable name.
+func parseEnvKey(raw string) (exportPrefix, key string) {
+	trimmed := strings.TrimSpace(raw)
+	if strings.HasPrefix(trimmed, "export ") || strings.HasPrefix(trimmed, "export\t") {
+		rest := strings.TrimSpace(trimmed[len("export"):])
+		return "export ", rest
+	}
+	return "", trimmed
+}
+
+// splitEnvValueAndComment separates an env value from any trailing unquoted "# comment".
+func splitEnvValueAndComment(val string) (value, comment string) {
+	if val == "" {
+		return "", ""
+	}
+	inSingle := false
+	inDouble := false
+	for i := 0; i < len(val); i++ {
+		c := val[i]
+		if c == '\\' && inDouble {
+			i++
+			continue
+		}
+		if c == '\'' && !inDouble {
+			inSingle = !inSingle
+			continue
+		}
+		if c == '"' && !inSingle {
+			inDouble = !inDouble
+			continue
+		}
+		if !inSingle && !inDouble && c == '#' {
+			// Inline comments start with '#' preceded by whitespace (or at index 0)
+			if i == 0 || val[i-1] == ' ' || val[i-1] == '\t' {
+				return strings.TrimRight(val[:i], " \t"), " " + val[i:]
+			}
+		}
+	}
+	return val, ""
 }
 
 func unquoteEnvValue(v string) string {
-	if len(v) >= 2 {
-		if (v[0] == '"' && v[len(v)-1] == '"') || (v[0] == '\'' && v[len(v)-1] == '\'') {
-			return v[1 : len(v)-1]
+	if len(v) < 2 {
+		return v
+	}
+	if v[0] == '\'' && v[len(v)-1] == '\'' {
+		return v[1 : len(v)-1]
+	}
+	if v[0] == '"' && v[len(v)-1] == '"' {
+		inner := v[1 : len(v)-1]
+		var b strings.Builder
+		b.Grow(len(inner))
+		for i := 0; i < len(inner); i++ {
+			if inner[i] == '\\' && i+1 < len(inner) {
+				i++
+				switch inner[i] {
+				case 'n':
+					b.WriteByte('\n')
+				case 'r':
+					b.WriteByte('\r')
+				case 't':
+					b.WriteByte('\t')
+				case '"':
+					b.WriteByte('"')
+				case '\\':
+					b.WriteByte('\\')
+				default:
+					b.WriteByte('\\')
+					b.WriteByte(inner[i])
+				}
+			} else {
+				b.WriteByte(inner[i])
+			}
 		}
+		return b.String()
 	}
 	return v
 }
 
-// formatEnvValue safely quotes values containing spaces, tabs, or '#' so .env parsers don't break.
+// formatEnvValue safely quotes and escapes values containing whitespace, quotes, newlines, or '#'.
 func formatEnvValue(v string) string {
-	if strings.ContainsAny(v, " \t#") {
-		escaped := strings.ReplaceAll(v, `\`, `\\`)
-		escaped = strings.ReplaceAll(escaped, `"`, `\"`)
-		return `"` + escaped + `"`
+	if strings.ContainsAny(v, " \t#\"'\r\n\\") {
+		var b strings.Builder
+		b.WriteByte('"')
+		for i := 0; i < len(v); i++ {
+			switch v[i] {
+			case '\\':
+				b.WriteString(`\\`)
+			case '"':
+				b.WriteString(`\"`)
+			case '\n':
+				b.WriteString(`\n`)
+			case '\r':
+				b.WriteString(`\r`)
+			case '\t':
+				b.WriteString(`\t`)
+			default:
+				b.WriteByte(v[i])
+			}
+		}
+		b.WriteByte('"')
+		return b.String()
 	}
 	return v
 }

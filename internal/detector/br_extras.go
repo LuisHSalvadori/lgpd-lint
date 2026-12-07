@@ -10,20 +10,17 @@ var (
 	cnhRegex        = regexp.MustCompile(`\d{11}`)
 	cnhContextRegex = regexp.MustCompile(`(?i)\b(cnh|habilitacao|habilitação|carteira_motorista|driver_license)\b`)
 
-	// Pix EMV Copia-e-Cola payload (always starts with 000201 and includes br.gov.bcb.pix)
-	pixEMVRegex = regexp.MustCompile(`000201[0-9A-Za-z._@\-\s/+]{4,40}br\.gov\.bcb\.pix[0-9A-Za-z._@\-\s/+*#]{10,}`)
+	// Pix EMV Copia-e-Cola payload (starts with 000201, case-insensitive br.gov.bcb.pix, no whitespace capture)
+	pixEMVRegex = regexp.MustCompile(`(?i)000201[0-9A-Za-z._@\-/+]{4,40}br\.gov\.bcb\.pix[0-9A-Za-z._@\-/+*#]{10,}`)
 
 	// Pix random EVP key (UUID v4) when paired with Pix context on the line
 	uuidRegex       = regexp.MustCompile(`[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}`)
 	pixContextRegex = regexp.MustCompile(`(?i)\b(pix|chave_pix|chavepix|pix_key|pixkey|evp)\b`)
 
 	// Brazilian payment gateway API tokens
-	// Mercado Pago production access token: APP_USR-<digits>-<digits>-<hex>-<digits>
 	mercadoPagoRegex = regexp.MustCompile(`APP_USR-[0-9]{10,20}-[0-9]{4,8}-[a-fA-F0-9]{20,40}-[0-9]{6,15}`)
-	// Asaas API key: $aact_<base64/token>
-	asaasRegex = regexp.MustCompile(`\$aact_[A-Za-z0-9+/=_\-]{20,}`)
-	// Pagar.me secret/api key: sk_live_<alnum> or ak_live_<alnum>
-	pagarmeRegex = regexp.MustCompile(`\b(?:sk|ak)_live_[A-Za-z0-9]{16,}\b`)
+	asaasRegex       = regexp.MustCompile(`\$aact_[A-Za-z0-9+/=_\-]{20,}`)
+	pagarmeRegex     = regexp.MustCompile(`\b(?:sk|ak)_live_[A-Za-z0-9]{16,}\b`)
 )
 
 // IsValidCNH validates an 11-digit Brazilian CNH using the official SENATRAN check-digit algorithm.
@@ -33,7 +30,6 @@ func IsValidCNH(raw string) bool {
 		return false
 	}
 
-	// First check digit
 	sum1 := 0
 	for i := 0; i < 9; i++ {
 		sum1 += int(digits[i]-'0') * (9 - i)
@@ -48,7 +44,6 @@ func IsValidCNH(raw string) bool {
 		return false
 	}
 
-	// Second check digit
 	sum2 := 0
 	for i := 0; i < 9; i++ {
 		sum2 += int(digits[i]-'0') * (1 + i)

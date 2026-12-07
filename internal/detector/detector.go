@@ -3,6 +3,7 @@ package detector
 import (
 	"fmt"
 	"strings"
+	"unicode/utf8"
 )
 
 // RawMatch represents a single raw match inside a line of text.
@@ -35,8 +36,11 @@ func ScanLine(file string, lineNum int, line string, opts Options) []Finding {
 // ScanLineWithTracker runs all enabled detectors on a line, optionally using a
 // persistent LogTracker to catch multi-line log statements.
 func ScanLineWithTracker(file string, lineNum int, line string, opts Options, lt *LogTracker) []Finding {
-	// Allow explicit developer suppression on a line
+	// Allow explicit developer suppression on a line while still advancing multi-line log state
 	if strings.Contains(line, "lgpd-lint:ignore") {
+		if opts.IncludeLogs && lt != nil {
+			lt.AdvanceOnly(line)
+		}
 		return nil
 	}
 
@@ -50,7 +54,11 @@ func ScanLineWithTracker(file string, lineNum int, line string, opts Options, lt
 		}
 		preview := RedactPreview(m.Value)
 		if ruleID == "LGPD006" {
-			preview = m.Value
+			preview = RedactLogSnippet(m.Value)
+		}
+		col := 1
+		if m.Start > 0 && m.Start <= len(line) {
+			col = utf8.RuneCountInString(line[:m.Start]) + 1
 		}
 		findings = append(findings, Finding{
 			RuleID:   rule.ID,
@@ -58,7 +66,7 @@ func ScanLineWithTracker(file string, lineNum int, line string, opts Options, lt
 			Severity: rule.Severity,
 			File:     file,
 			Line:     lineNum,
-			Column:   m.Start + 1,
+			Column:   col,
 			Match:    preview,
 			Message:  msg,
 			Article:  rule.Article,
@@ -126,6 +134,7 @@ func ScanLineWithTracker(file string, lineNum int, line string, opts Options, lt
 		if overlaps(m.Start, m.End) {
 			continue
 		}
+		covered = append(covered, span{m.Start, m.End})
 		addFinding("LGPD004", m, "E-mail pessoal detectado em texto plano.")
 	}
 
