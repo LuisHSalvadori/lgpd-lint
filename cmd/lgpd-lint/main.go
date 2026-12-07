@@ -11,7 +11,7 @@ import (
 	"github.com/LuisHSalvadori/lgpd-lint/internal/detector"
 )
 
-var version = "1.3.2"
+var version = "1.4.0"
 
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
@@ -34,6 +34,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return runSeal(args[1:], stdin, stdout, stderr)
 	case "unseal":
 		return runUnseal(args[1:], stdin, stdout, stderr)
+	case "mcp":
+		return runMCP(args[1:], stdin, stdout, stderr)
 	case "rules":
 		return runRules(stdout)
 	case "version", "-v", "--version":
@@ -131,6 +133,7 @@ Uso:
   lgpd-lint mask      [flags] <arquivo>   Mascara PII brasileiro e tokens em CSV, JSON, SQL e logs
   lgpd-lint seal      [flags] <.env>      Criptografa variáveis .env com AES-256-GCM (v2 AAD)
   lgpd-lint unseal    [flags] <.env>      Descriptografa variáveis .env
+  lgpd-lint mcp                           Inicia servidor MCP (JSON-RPC 2.0 via stdio) para agentes de IA
   lgpd-lint rules                         Lista todas as 16 regras de detecção
   lgpd-lint version                       Exibe a versão
 

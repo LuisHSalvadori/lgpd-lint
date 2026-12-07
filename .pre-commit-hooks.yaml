@@ -1,0 +1,16 @@
+- id: lgpd-lint
+  name: lgpd-lint (LGPD & Brazilian PII scanner)
+  description: Scans files 100% offline for Brazilian PII (CPF, CNPJ, CNS, CNH, PIS, Pix), payment/messaging tokens, PEM/A1 certs, and sensitive logs/AI sinks.
+  entry: lgpd-lint scan --fail-on high
+  language: golang
+  pass_filenames: true
+  types: [file]
+
+- id: lgpd-lint-all
+  name: lgpd-lint (full repository scan)
+  description: Scans the entire repository for LGPD/PII risks (high and critical severities).
+  entry: lgpd-lint scan . --fail-on high
+  language: golang
+  pass_filenames: false
+  always_run: true
+  stages: [manual]

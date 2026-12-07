@@ -126,9 +126,22 @@ O `lgpd-lint` foi projetado para **baixo falso positivo** e **superfície mínim
 
 ## Instalação
 
+### Binários Pré-compilados (sem precisar instalar Go)
+Baixe o binário pronto para **Windows, Linux ou macOS** (`amd64` / `arm64`) com `checksums.txt` SHA-256 direto na página de [GitHub Releases](https://github.com/LuisHSalvadori/lgpd-lint/releases/latest).
+
 ### Via Go
 ```bash
 go install github.com/LuisHSalvadori/lgpd-lint/cmd/lgpd-lint@latest
+```
+
+### Via `pre-commit`
+Adicione no `.pre-commit-config.yaml` do seu projeto:
+```yaml
+repos:
+  - repo: https://github.com/LuisHSalvadori/lgpd-lint
+    rev: v1.4.0
+    hooks:
+      - id: lgpd-lint
 ```
 
 ### Compilar localmente
@@ -209,8 +222,23 @@ jobs:
 
 ---
 
-## Uso como Skill de IA
+## Agentes de IA: Servidor MCP Nativo e Skill
 
+### Servidor MCP Nativo (`lgpd-lint mcp`)
+O `lgpd-lint` inclui um servidor **Model Context Protocol (MCP)** em Go puro (zero dependências) via `stdio`, expondo `lgpd_scan`, `lgpd_inventory`, `lgpd_mask_text` e `lgpd_rules` como ferramentas nativas para **Antigravity, Claude Code, Cursor, Gemini CLI e Codex** (100% offline e somente leitura em disco):
+
+```json
+{
+  "mcpServers": {
+    "lgpd-lint": {
+      "command": "lgpd-lint",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+### Uso como Skill de IA
 O arquivo [`skills/lgpd-lint/SKILL.md`](skills/lgpd-lint/SKILL.md) segue o padrão aberto de Skills para agentes de código (Antigravity, Claude Code, Cursor, Gemini CLI, Codex). Basta apontar seu agente para a pasta `skills/lgpd-lint`.
 
 ---

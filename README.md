@@ -127,9 +127,22 @@ echo "your-master-key" | lgpd-lint unseal .env.sealed --passphrase-stdin --out .
 
 ## Installation
 
+### Pre-built Binaries (No Go Required)
+Download the latest archive for **Windows, Linux, or macOS** (`amd64` / `arm64`) with SHA-256 checksums directly from [GitHub Releases](https://github.com/LuisHSalvadori/lgpd-lint/releases/latest).
+
 ### Via Go
 ```bash
 go install github.com/LuisHSalvadori/lgpd-lint/cmd/lgpd-lint@latest
+```
+
+### Via `pre-commit`
+Add to `.pre-commit-config.yaml`:
+```yaml
+repos:
+  - repo: https://github.com/LuisHSalvadori/lgpd-lint
+    rev: v1.4.0
+    hooks:
+      - id: lgpd-lint
 ```
 
 ### Build from source
@@ -210,8 +223,23 @@ jobs:
 
 ---
 
-## AI Agent Skill
+## AI Agents: Native MCP Server & Agent Skill
 
+### Native MCP Server (`lgpd-lint mcp`)
+`lgpd-lint` includes a pure-Go, zero-dependency **Model Context Protocol (MCP)** server over `stdio`, exposing `lgpd_scan`, `lgpd_inventory`, `lgpd_mask_text`, and `lgpd_rules` as native tools for **Antigravity, Claude Code, Cursor, Gemini CLI, and Codex** (100% offline and non-destructive on disk):
+
+```json
+{
+  "mcpServers": {
+    "lgpd-lint": {
+      "command": "lgpd-lint",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+### AI Agent Skill
 [`skills/lgpd-lint/SKILL.md`](skills/lgpd-lint/SKILL.md) follows the open Agent Skills format so AI coding assistants can automatically run `lgpd-lint scan` before commits, `lgpd-lint mask` before inspecting customer logs/CSVs, and `lgpd-lint seal` to protect `.env` secrets.
 
 ---

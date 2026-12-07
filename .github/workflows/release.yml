@@ -1,0 +1,91 @@
+name: Release Binaries
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  build-and-upload:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Verify formatting and tests before release
+        run: |
+          test -z "$(gofmt -l .)"
+          go vet ./...
+          go test -count=1 -race ./...
+
+      - name: Build cross-platform archives
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          VERSION="${TAG#v}"
+          mkdir -p dist
+
+          build_target() {
+            local os="$1"
+            local arch="$2"
+            local ext=""
+            if [ "$os" = "windows" ]; then
+              ext=".exe"
+            fi
+
+            local base="lgpd-lint_${VERSION}_${os}_${arch}"
+            local stage="dist/${base}"
+            mkdir -p "$stage"
+            GOOS="$os" GOARCH="$arch" CGO_ENABLED=0 \
+              go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" \
+              -o "${stage}/lgpd-lint${ext}" ./cmd/lgpd-lint
+
+            cp LICENSE README.md README.pt-BR.md "$stage/"
+
+            if [ "$os" = "windows" ]; then
+              (cd dist && zip -q -r "${base}.zip" "${base}")
+            else
+              tar -C dist -czf "dist/${base}.tar.gz" "${base}"
+            fi
+            rm -rf "$stage"
+          }
+
+          build_target linux amd64
+          build_target linux arm64
+          build_target darwin amd64
+          build_target darwin arm64
+          build_target windows amd64
+          build_target windows arm64
+
+          (cd dist && sha256sum *.tar.gz *.zip > checksums.txt)
+          ls -lh dist/
+
+      - name: Upload binaries to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          PRERELEASE_FLAG=""
+          if [[ "$TAG" == *-* ]]; then
+            PRERELEASE_FLAG="--prerelease"
+          fi
+
+          if gh release upload "$TAG" dist/*.tar.gz dist/*.zip dist/checksums.txt --clobber 2>/dev/null; then
+            echo "Uploaded assets to existing release $TAG"
+          else
+            gh release create "$TAG" dist/*.tar.gz dist/*.zip dist/checksums.txt \
+              --title "$TAG" --generate-notes $PRERELEASE_FLAG || \
+              gh release upload "$TAG" dist/*.tar.gz dist/*.zip dist/checksums.txt --clobber
+          fi
