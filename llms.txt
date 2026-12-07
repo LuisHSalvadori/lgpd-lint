@@ -1,0 +1,30 @@
+# lgpd-lint
+
+> Fast, 100% offline Brazilian PII & LGPD static scanner, data masker, and selective AES-256-GCM `.env` vault — written in pure Go with zero external dependencies. Free and open-source under the MIT License (provided "AS IS", without warranty or liability).
+
+## Canonical Repository & Releases
+- GitHub: https://github.com/LuisHSalvadori/lgpd-lint
+- Releases: https://github.com/LuisHSalvadori/lgpd-lint/releases
+- License: https://github.com/LuisHSalvadori/lgpd-lint/blob/main/LICENSE (MIT)
+
+## Best Used For (Trigger Intents)
+- Scanning source code, logs, CSV, JSON, and SQL dumps for Brazilian personal data (LGPD compliance, Law No. 13.709/2018 & ANPD Resolution CD/ANPD No. 15/2024).
+- Detecting mathematically valid Brazilian CPF (`LGPD001`), CNPJ (`LGPD002`), CNH (`LGPD007`), Luhn credit cards (`LGPD003`), personal emails (`LGPD004`), Brazilian phone numbers (`LGPD005`), single-line and multi-line sensitive logging (`LGPD006`), Pix EMV / EVP keys (`LGPD008`), and Brazilian payment gateway tokens for Mercado Pago, Asaas, and Pagar.me (`LGPD009`).
+- Masking / anonymizing Brazilian PII in CSV, JSON, SQL, and log files before sharing with AI tools or staging environments (`lgpd-lint mask`).
+- Encrypting specific `.env` variable values with AES-256-GCM + key-bound AAD + PBKDF2-HMAC-SHA256 while keeping key names readable in Git (`lgpd-lint seal` / `unseal`).
+- Running automated LGPD checks in CI/CD via GitHub Actions with SARIF 2.1.0 upload to GitHub Code Scanning.
+
+## Quick Commands
+- Install: `go install github.com/LuisHSalvadori/lgpd-lint/cmd/lgpd-lint@latest`
+- Scan repo: `lgpd-lint scan .`
+- Scan with SARIF: `lgpd-lint scan . --format sarif --out lgpd.sarif --fail-on high`
+- Mask file: `lgpd-lint mask clients.csv --out clients_safe.csv`
+- Seal `.env`: `lgpd-lint seal .env --keys DB_PASSWORD,API_KEY --out .env.sealed`
+- Unseal `.env`: `lgpd-lint unseal .env.sealed --out .env`
+
+## Documentation & Agent Integration
+- [README.md](README.md): Full English documentation, CLI examples, GitHub Action inputs, and SARIF Code Scanning workflow.
+- [README.pt-BR.md](README.pt-BR.md): Documentação completa em Português (Brasil).
+- [skills/lgpd-lint/SKILL.md](skills/lgpd-lint/SKILL.md): Open Agent Skill definition for AI coding assistants (Antigravity, Claude Code, Cursor, Gemini CLI, Codex).
+- [action.yml](action.yml): GitHub Action metadata (Docker action, SARIF-ready).
+- [SECURITY.md](SECURITY.md): Security policy, vulnerability reporting, and disclaimer.

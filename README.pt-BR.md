@@ -117,7 +117,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Run lgpd-lint
-        uses: LuisHSalvadori/lgpd-lint@v0.3.0
+        uses: LuisHSalvadori/lgpd-lint@v0.3.1
         with:
           path: "."
           fail-on: "high"
@@ -140,7 +140,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Run lgpd-lint (SARIF)
-        uses: LuisHSalvadori/lgpd-lint@v0.3.0
+        uses: LuisHSalvadori/lgpd-lint@v0.3.1
         with:
           path: "."
           format: "sarif"
@@ -173,11 +173,13 @@ O arquivo [`skills/lgpd-lint/SKILL.md`](skills/lgpd-lint/SKILL.md) segue o padr�
 
 ---
 
-## Alinhamento Regulatório e Aviso Legal
+## Alinhamento Regulatório, Licença Gratuita e Isenção de Responsabilidade
 
 As referências das regras seguem a **LGPD (Lei nº 13.709/2018 — Art. 5º I/II, Art. 6º III, Art. 46)** e a **Resolução CD/ANPD nº 15/2024 (RCIS)** sobre incidentes de segurança.
 
-O `lgpd-lint` é uma ferramenta **técnica open-source** voltada para ajudar desenvolvedores a identificar e reduzir riscos de exposição de dados pessoais. Ele **não substitui** consultoria jurídica, auditoria formal ou um Encarregado de Dados (DPO).
+O `lgpd-lint` é um **software 100% gratuito e open-source** sob a [Licença MIT](LICENSE), fornecido **"COMO ESTÁ" (*AS IS*)**, sem garantias de qualquer tipo, expressas ou implícitas. Os autores e contribuidores **não se responsabilizam** pelo uso da ferramenta, pelos resultados obtidos, por eventuais falhas de detecção, danos ou sanções regulatórias. Ele é um apoio técnico de segurança e **não substitui** consultoria jurídica, auditoria formal ou um Encarregado de Dados (DPO).
+
+Para reporte de vulnerabilidades, veja [SECURITY.md](SECURITY.md).
 
 ## Licença
 

@@ -118,7 +118,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Run lgpd-lint
-        uses: LuisHSalvadori/lgpd-lint@v0.3.0
+        uses: LuisHSalvadori/lgpd-lint@v0.3.1
         with:
           path: "."
           fail-on: "high"
@@ -141,7 +141,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Run lgpd-lint (SARIF)
-        uses: LuisHSalvadori/lgpd-lint@v0.3.0
+        uses: LuisHSalvadori/lgpd-lint@v0.3.1
         with:
           path: "."
           format: "sarif"
@@ -174,11 +174,13 @@ jobs:
 
 ---
 
-## Regulatory Alignment & Disclaimer
+## Regulatory Alignment, Free License & No-Liability Disclaimer
 
 Rule metadata references **LGPD (Law No. 13.709/2018 — Art. 5º I/II, Art. 6º III, Art. 46)** and **ANPD Resolution CD/ANPD No. 15/2024 (RCIS)** on security incident criteria.
 
-`lgpd-lint` is an open-source **technical security tool** designed to help developers detect and mitigate personal data exposure risks. It does **not** replace legal counsel, formal compliance audits, or a Data Protection Officer (DPO).
+`lgpd-lint` is **100% free, open-source software** licensed under the [MIT License](LICENSE). It is provided **"AS IS"**, without warranty of any kind, express or implied. The authors and contributors accept **no liability** for any claims, damages, regulatory penalties, or compliance outcomes resulting from its use. It is a technical security aid and does **not** replace legal counsel, formal compliance audits, or a Data Protection Officer (DPO).
+
+For vulnerability disclosures, see [SECURITY.md](SECURITY.md). For AI agents and LLM indexing, see [llms.txt](llms.txt).
 
 ## License
 
