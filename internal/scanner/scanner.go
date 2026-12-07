@@ -123,25 +123,25 @@ func ScanPath(root string, opts detector.Options) (Result, error) {
 			return res, nil
 		}
 		display := normalizeDisplayPath(root)
-		ext := strings.ToLower(filepath.Ext(info.Name()))
-		if SensitiveCertificateExts[ext] {
-			res.FilesScanned = 1
-			if f, ok := certFileFinding(display, ext, opts); ok {
-				res.Findings = append(res.Findings, f)
+		// When invoked with explicit file paths inside the current workspace (e.g. pre-commit),
+		// respect .lgpdignore, default ignored dirs/lockfiles/minified bundles, and binary extensions.
+		matcher := &IgnoreMatcher{}
+		relForIgnore := display
+		if cwd, cwdErr := os.Getwd(); cwdErr == nil {
+			if absRoot, absErr := filepath.Abs(root); absErr == nil {
+				if rel, relErr := filepath.Rel(cwd, absRoot); relErr == nil {
+					slashRel := filepath.ToSlash(rel)
+					if slashRel != ".." && !strings.HasPrefix(slashRel, "../") {
+						matcher = LoadIgnoreFile(filepath.Join(cwd, ".lgpdignore"))
+						relForIgnore = slashRel
+					}
+				}
 			}
+		}
+		if hasIgnoredDirSegment(relForIgnore) {
 			return res, nil
 		}
-		if info.Size() == 0 || info.Size() > maxFileSizeBytes {
-			return res, nil
-		}
-		findings, scanned, err := scanFile(root, display, opts)
-		if scanned {
-			res.FilesScanned = 1
-		}
-		res.Findings = append(res.Findings, findings...)
-		if err != nil && !errors.Is(err, bufio.ErrTooLong) {
-			return res, err
-		}
+		scanCandidateFile(root, display, relForIgnore, info, matcher, opts, &res)
 		return res, nil
 	}
 

@@ -84,29 +84,35 @@ func (s *Server) Serve(in io.Reader, out io.Writer) error {
 		if line[0] != '{' {
 			// Distinguish invalid JSON (-32700) from valid non-object JSON (-32600)
 			var probe any
+			var errResp rpcResponse
 			if err := json.Unmarshal(line, &probe); err != nil {
-				_ = enc.Encode(rpcResponse{
+				errResp = rpcResponse{
 					JSONRPC: "2.0",
 					ID:      json.RawMessage("null"),
 					Error:   &rpcError{Code: -32700, Message: "parse error: invalid JSON"},
-				})
+				}
 			} else {
-				_ = enc.Encode(rpcResponse{
+				errResp = rpcResponse{
 					JSONRPC: "2.0",
 					ID:      json.RawMessage("null"),
 					Error:   &rpcError{Code: -32600, Message: "invalid request: expected JSON-RPC object"},
-				})
+				}
+			}
+			if err := enc.Encode(errResp); err != nil {
+				return err
 			}
 			continue
 		}
 
 		var req rpcRequest
 		if err := json.Unmarshal(line, &req); err != nil {
-			_ = enc.Encode(rpcResponse{
+			if wErr := enc.Encode(rpcResponse{
 				JSONRPC: "2.0",
 				ID:      json.RawMessage("null"),
 				Error:   &rpcError{Code: -32700, Message: "parse error: invalid JSON"},
-			})
+			}); wErr != nil {
+				return wErr
+			}
 			continue
 		}
 
