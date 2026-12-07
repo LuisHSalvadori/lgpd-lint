@@ -5,6 +5,7 @@
 Fast, **100% offline** Brazilian PII & LGPD static scanner, data masker, and selective `.env` vault — written in **pure Go with zero external dependencies**.
 
 [![CI](https://github.com/LuisHSalvadori/lgpd-lint/actions/workflows/ci.yml/badge.svg)](https://github.com/LuisHSalvadori/lgpd-lint/actions/workflows/ci.yml)
+[![GitHub Marketplace](https://img.shields.io/badge/Marketplace-LGPD%20Lint-blue?logo=github)](https://github.com/marketplace/actions/lgpd-lint)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
 - **Single-binary CLI** (Windows, Linux, macOS) — zero runtime dependencies, zero third-party supply-chain risk.
@@ -118,7 +119,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Run lgpd-lint
-        uses: LuisHSalvadori/lgpd-lint@v0.3.1
+        uses: LuisHSalvadori/lgpd-lint@v1
         with:
           path: "."
           fail-on: "high"
@@ -141,7 +142,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Run lgpd-lint (SARIF)
-        uses: LuisHSalvadori/lgpd-lint@v0.3.1
+        uses: LuisHSalvadori/lgpd-lint@v1
         with:
           path: "."
           format: "sarif"
