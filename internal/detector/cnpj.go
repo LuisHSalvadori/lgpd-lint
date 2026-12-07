@@ -2,8 +2,8 @@ package detector
 
 import "regexp"
 
-// Matches formatted (12.345.678/0001-95) or unformatted (12345678000195) 14-digit CNPJs.
-var cnpjRegex = regexp.MustCompile(`(?:^|[^0-9])(\d{2}\.?\d{3}\.?\d{3}/?\d{4}-?\d{2})(?:[^0-9]|$)`)
+// Matches formatted (XX.XXX.XXX/XXXX-XX) or unformatted 14-digit CNPJs.
+var cnpjRegex = regexp.MustCompile(`\d{2}\.?\d{3}\.?\d{3}/?\d{4}-?\d{2}`)
 
 // IsValidCNPJ validates a Brazilian CNPJ using the official check-digit algorithm.
 func IsValidCNPJ(raw string) bool {
@@ -45,9 +45,12 @@ func IsValidCNPJ(raw string) bool {
 // FindCNPJs returns all valid CNPJ matches on a line.
 func FindCNPJs(line string) []RawMatch {
 	var matches []RawMatch
-	locs := cnpjRegex.FindAllStringSubmatchIndex(line, -1)
+	locs := cnpjRegex.FindAllStringIndex(line, -1)
 	for _, loc := range locs {
-		start, end := loc[2], loc[3]
+		start, end := loc[0], loc[1]
+		if !hasDigitBoundary(line, start, end) {
+			continue
+		}
 		candidate := line[start:end]
 		if IsValidCNPJ(candidate) {
 			matches = append(matches, RawMatch{

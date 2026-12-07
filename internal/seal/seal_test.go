@@ -65,3 +65,20 @@ func TestSealAndUnsealEnvSelective(t *testing.T) {
 		t.Fatalf("round-trip mismatch:\nwant:\n%s\ngot:\n%s", env, unsealed)
 	}
 }
+
+func TestSealUnsealValueWithSpaces(t *testing.T) {
+	env := "SECRET_MSG=\"valor com espaco #1\"\n"
+	pass := "chave-mestra"
+
+	sealed, count, err := SealEnv(env, pass, nil)
+	if err != nil || count != 1 {
+		t.Fatalf("SealEnv failed: count=%d err=%v", count, err)
+	}
+	unsealed, uCount, err := UnsealEnv(sealed, pass)
+	if err != nil || uCount != 1 {
+		t.Fatalf("UnsealEnv failed: count=%d err=%v", uCount, err)
+	}
+	if !strings.Contains(unsealed, `SECRET_MSG="valor com espaco #1"`) {
+		t.Fatalf("expected quoted value with spaces to be preserved, got:\n%s", unsealed)
+	}
+}

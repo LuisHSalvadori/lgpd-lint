@@ -2,8 +2,9 @@ package detector
 
 import "regexp"
 
-// Matches 13 to 19 digit credit card numbers separated optionally by spaces or hyphens.
-var cardRegex = regexp.MustCompile(`(?:^|[^0-9])((?:\d[ -]?){13,19})(?:[^0-9]|$)`)
+// Matches 13 to 19 digits optionally separated by single spaces or hyphens,
+// always starting and ending with a digit.
+var cardRegex = regexp.MustCompile(`\d(?:[ -]?\d){12,18}`)
 
 // IsValidLuhn checks whether a string of digits passes the Luhn checksum algorithm.
 func IsValidLuhn(raw string) bool {
@@ -15,7 +16,7 @@ func IsValidLuhn(raw string) bool {
 		return false
 	}
 
-	// Known major card prefixes (Visa: 4, Mastercard: 51-55/2221-2720, Amex: 34/37, Elo/Hipercard/Discover: 6)
+	// Known major card prefixes (Visa: 4, Mastercard: 5/2, Amex: 3, Elo/Hipercard/Discover: 6)
 	first := digits[0]
 	if first != '3' && first != '4' && first != '5' && first != '6' && first != '2' {
 		return false
@@ -40,12 +41,11 @@ func IsValidLuhn(raw string) bool {
 // FindCreditCards returns valid Luhn credit card matches on a line.
 func FindCreditCards(line string) []RawMatch {
 	var matches []RawMatch
-	locs := cardRegex.FindAllStringSubmatchIndex(line, -1)
+	locs := cardRegex.FindAllStringIndex(line, -1)
 	for _, loc := range locs {
-		start, end := loc[2], loc[3]
-		// Trim trailing space/hyphen from the optional group
-		for end > start && (line[end-1] == ' ' || line[end-1] == '-') {
-			end--
+		start, end := loc[0], loc[1]
+		if !hasDigitBoundary(line, start, end) {
+			continue
 		}
 		candidate := line[start:end]
 		if IsValidLuhn(candidate) {

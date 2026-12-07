@@ -14,12 +14,12 @@ import (
 )
 
 const (
-	encPrefix      = "ENC[AES256_GCM,v1,"
-	encSuffix      = "]"
-	saltSize       = 16
-	nonceSize      = 12
-	keySize        = 32 // AES-256
-	pbkdf2Iters    = 600_000
+	encPrefix   = "ENC[AES256_GCM,v1,"
+	encSuffix   = "]"
+	saltSize    = 16
+	nonceSize   = 12
+	keySize     = 32 // AES-256
+	pbkdf2Iters = 600_000
 )
 
 // EncryptValue encrypts a single string using PBKDF2-HMAC-SHA256 + AES-256-GCM.
@@ -138,7 +138,6 @@ func SealEnv(content, passphrase string, targetKeys map[string]bool) (string, in
 			continue
 		}
 
-		// Strip surrounding quotes before encrypting so unseal restores cleanly
 		unquoted := unquoteEnvValue(val)
 		enc, err := EncryptValue(unquoted, passphrase)
 		if err != nil {
@@ -184,11 +183,12 @@ func UnsealEnv(content, passphrase string) (string, int, error) {
 			return "", unsealedCount, fmt.Errorf("key %s: %w", key, err)
 		}
 
+		formatted := formatEnvValue(dec)
 		suffix := ""
 		if strings.HasSuffix(rawLine, "\r") {
 			suffix = "\r"
 		}
-		lines[i] = key + "=" + dec + suffix
+		lines[i] = key + "=" + formatted + suffix
 		unsealedCount++
 	}
 
@@ -200,6 +200,16 @@ func unquoteEnvValue(v string) string {
 		if (v[0] == '"' && v[len(v)-1] == '"') || (v[0] == '\'' && v[len(v)-1] == '\'') {
 			return v[1 : len(v)-1]
 		}
+	}
+	return v
+}
+
+// formatEnvValue safely quotes values containing spaces, tabs, or '#' so .env parsers don't break.
+func formatEnvValue(v string) string {
+	if strings.ContainsAny(v, " \t#") {
+		escaped := strings.ReplaceAll(v, `\`, `\\`)
+		escaped = strings.ReplaceAll(escaped, `"`, `\"`)
+		return `"` + escaped + `"`
 	}
 	return v
 }

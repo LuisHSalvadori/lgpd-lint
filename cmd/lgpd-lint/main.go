@@ -14,7 +14,7 @@ import (
 	"github.com/LuisHSalvadori/lgpd-lint/internal/seal"
 )
 
-const version = "0.1.0"
+const version = "0.1.1"
 
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
@@ -50,6 +50,33 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 }
 
+// reorderFlags moves flags before positional arguments so invocations like
+// "lgpd-lint scan . --format json" work naturally with Go's standard flag package.
+func reorderFlags(args []string, boolFlags map[string]bool) []string {
+	var flags, positional []string
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" {
+			positional = append(positional, args[i+1:]...)
+			break
+		}
+		if strings.HasPrefix(arg, "-") && len(arg) > 1 {
+			flags = append(flags, arg)
+			// If it's a value flag without '=', consume the next token as its value
+			if !strings.Contains(arg, "=") {
+				name := strings.TrimLeft(arg, "-")
+				if !boolFlags[name] && i+1 < len(args) {
+					i++
+					flags = append(flags, args[i])
+				}
+			}
+		} else {
+			positional = append(positional, arg)
+		}
+	}
+	return append(flags, positional...)
+}
+
 func runScan(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("scan", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -60,7 +87,8 @@ func runScan(args []string, stdout, stderr io.Writer) int {
 	failOn := fs.String("fail-on", "high", "Severidade mínima para retornar exit code 1 (none para nunca falhar)")
 	noLogs := fs.Bool("no-logs", false, "Desativa a detecção de logs com variáveis sensíveis (LGPD006)")
 
-	if err := fs.Parse(args); err != nil {
+	reordered := reorderFlags(args, map[string]bool{"no-logs": true, "h": true, "help": true})
+	if err := fs.Parse(reordered); err != nil {
 		return 2
 	}
 
@@ -137,7 +165,8 @@ func runMask(args []string, stdout, stderr io.Writer) int {
 	outFile := fs.String("out", "", "Arquivo de saída (se omitido, imprime no stdout)")
 	inPlace := fs.Bool("in-place", false, "Sobrescreve o arquivo original com os dados mascarados")
 
-	if err := fs.Parse(args); err != nil {
+	reordered := reorderFlags(args, map[string]bool{"in-place": true, "h": true, "help": true})
+	if err := fs.Parse(reordered); err != nil {
 		return 2
 	}
 	if fs.NArg() == 0 {
@@ -183,7 +212,8 @@ func runSeal(args []string, stdout, stderr io.Writer) int {
 	passFlag := fs.String("passphrase", "", "Senha mestre (recomendado usar variável de ambiente LGPD_LINT_KEY)")
 	outFile := fs.String("out", "", "Arquivo de saída (se omitido, sobrescreve o arquivo de entrada)")
 
-	if err := fs.Parse(args); err != nil {
+	reordered := reorderFlags(args, map[string]bool{"h": true, "help": true})
+	if err := fs.Parse(reordered); err != nil {
 		return 2
 	}
 	if fs.NArg() == 0 {
@@ -210,6 +240,10 @@ func runSeal(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "Erro ao criptografar: %v\n", err)
 		return 2
 	}
+	if count == 0 {
+		fmt.Fprintf(stdout, "Aviso: nenhuma variável elegível encontrada para criptografar em %s.\n", inputPath)
+		return 0
+	}
 
 	dest := *outFile
 	if dest == "" {
@@ -231,7 +265,8 @@ func runUnseal(args []string, stdout, stderr io.Writer) int {
 	passFlag := fs.String("passphrase", "", "Senha mestre (recomendado usar variável de ambiente LGPD_LINT_KEY)")
 	outFile := fs.String("out", "", "Arquivo de saída (se omitido, sobrescreve o arquivo de entrada)")
 
-	if err := fs.Parse(args); err != nil {
+	reordered := reorderFlags(args, map[string]bool{"h": true, "help": true})
+	if err := fs.Parse(reordered); err != nil {
 		return 2
 	}
 	if fs.NArg() == 0 {
@@ -256,6 +291,10 @@ func runUnseal(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		fmt.Fprintf(stderr, "Erro ao descriptografar: %v\n", err)
 		return 2
+	}
+	if count == 0 {
+		fmt.Fprintf(stdout, "Aviso: nenhuma variável criptografada encontrada em %s.\n", inputPath)
+		return 0
 	}
 
 	dest := *outFile
@@ -313,8 +352,8 @@ Uso:
 
 Exemplos:
   lgpd-lint scan .
-  lgpd-lint scan --format sarif --out lgpd.sarif --fail-on high .
-  lgpd-lint mask --out clientes_safe.csv clientes.csv
-  LGPD_LINT_KEY="minha-senha" lgpd-lint seal --keys DB_PASS,API_KEY .env
+  lgpd-lint scan . --format sarif --out lgpd.sarif --fail-on high
+  lgpd-lint mask clientes.csv --out clientes_safe.csv
+  LGPD_LINT_KEY="minha-senha" lgpd-lint seal .env --keys DB_PASS,API_KEY
 `, version)
 }

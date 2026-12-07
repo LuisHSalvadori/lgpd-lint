@@ -102,3 +102,19 @@ func TestScanLineIgnoreDirective(t *testing.T) {
 		t.Fatalf("expected line with lgpd-lint:ignore to yield 0 findings, got %d", len(got))
 	}
 }
+
+func TestAdjacentCPFsInCSV(t *testing.T) {
+	line := "52998224725,11144477735"
+	got := FindCPFs(line)
+	if len(got) != 2 {
+		t.Fatalf("expected 2 adjacent CPFs in CSV, got %d: %+v", len(got), got)
+	}
+}
+
+func TestSensitiveLogWithNestedParens(t *testing.T) {
+	line := `console.log(formatDate(now), user.cpf)`
+	got := FindSensitiveLogs(line)
+	if len(got) != 1 {
+		t.Fatalf("expected 1 sensitive log finding with nested parens, got %d", len(got))
+	}
+}

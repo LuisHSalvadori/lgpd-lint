@@ -26,6 +26,10 @@ inputs:
     description: "Severidade mínima para falhar o pipeline (use 'none' para apenas alertar)"
     required: false
     default: "high"
+  no-logs:
+    description: "Desativa a detecção de logs com variáveis sensíveis (LGPD006)"
+    required: false
+    default: "false"
 
 runs:
   using: "docker"
@@ -38,6 +42,7 @@ runs:
     - ${{ inputs.min-severity }}
     - "--fail-on"
     - ${{ inputs.fail-on }}
+    - "--no-logs=${{ inputs.no-logs }}"
     - "--out"
     - ${{ inputs.out }}
     - ${{ inputs.path }}

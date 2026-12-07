@@ -5,8 +5,8 @@ import (
 	"strings"
 )
 
-// Matches common logging calls across JS/TS, Python, Go, Java, C#, PHP, Ruby.
-var logCallRegex = regexp.MustCompile(`(?i)\b(console\.(log|info|warn|error|debug)|print|println|fmt\.Print(f|ln)?|log\.(Print(f|ln)?|Info|Warn|Error|Debug)|logger\.(info|warn|error|debug|log)|logging\.(info|warning|error|debug))\s*\(([^)]+)\)`)
+// Matches common logging call openings across JS/TS, Python, Go, Java, C#, PHP, Ruby.
+var logCallStartRegex = regexp.MustCompile(`(?i)\b(console\.(log|info|warn|error|debug)|print|println|fmt\.Print(f|ln)?|log\.(Print(f|ln)?|Info|Warn|Error|Debug)|logger\.(info|warn|error|debug|log)|logging\.(info|warning|error|debug))\s*\(`)
 
 // Sensitive variable/field keywords that should not be printed to application logs.
 var sensitiveLogTerms = []string{
@@ -17,30 +17,33 @@ var sensitiveLogTerms = []string{
 	"biometria", "saude", "prontuario",
 }
 
-// FindSensitiveLogs detects application log statements that appear to print PII or secrets.
+// FindSensitiveLogs detects application log statements that appear to print PII or secrets,
+// properly handling nested parentheses like console.log(formatDate(), user.cpf).
 func FindSensitiveLogs(line string) []RawMatch {
 	trimmed := strings.TrimSpace(line)
-	// Skip pure comments
 	if strings.HasPrefix(trimmed, "//") || strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, "*") {
 		return nil
 	}
 
 	var matches []RawMatch
-	locs := logCallRegex.FindAllStringSubmatchIndex(line, -1)
+	locs := logCallStartRegex.FindAllStringIndex(line, -1)
 	for _, loc := range locs {
-		fullStart, fullEnd := loc[0], loc[1]
-		// The last capture group is the argument list inside (...)
-		argsStart, argsEnd := loc[len(loc)-2], loc[len(loc)-1]
-		if argsStart < 0 || argsEnd < 0 {
-			continue
-		}
-		argsLower := strings.ToLower(line[argsStart:argsEnd])
+		callStart := loc[0]
+		openParenIdx := loc[1] - 1
+		callEnd := findBalancedCloseParen(line, openParenIdx)
+		args := line[openParenIdx+1 : callEnd]
+		argsLower := strings.ToLower(args)
+
 		for _, term := range sensitiveLogTerms {
 			if containsWord(argsLower, term) {
+				fullEnd := callEnd
+				if fullEnd < len(line) && line[fullEnd] == ')' {
+					fullEnd++
+				}
 				matches = append(matches, RawMatch{
-					Start: fullStart,
+					Start: callStart,
 					End:   fullEnd,
-					Value: line[fullStart:fullEnd],
+					Value: line[callStart:fullEnd],
 					Note:  term,
 				})
 				break
@@ -48,6 +51,41 @@ func FindSensitiveLogs(line string) []RawMatch {
 		}
 	}
 	return matches
+}
+
+// findBalancedCloseParen finds the matching ')' for line[openIdx] == '(',
+// returning len(line) if the call spans multiple lines.
+func findBalancedCloseParen(line string, openIdx int) int {
+	depth := 0
+	inSingle := false
+	inDouble := false
+	for i := openIdx; i < len(line); i++ {
+		c := line[i]
+		if c == '\\' && (inSingle || inDouble) {
+			i++
+			continue
+		}
+		if c == '\'' && !inDouble {
+			inSingle = !inSingle
+			continue
+		}
+		if c == '"' && !inSingle {
+			inDouble = !inDouble
+			continue
+		}
+		if inSingle || inDouble {
+			continue
+		}
+		if c == '(' {
+			depth++
+		} else if c == ')' {
+			depth--
+			if depth == 0 {
+				return i
+			}
+		}
+	}
+	return len(line)
 }
 
 // containsWord checks if term appears as an identifier token (bounded by non-letters).

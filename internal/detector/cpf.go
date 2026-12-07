@@ -2,9 +2,10 @@ package detector
 
 import "regexp"
 
-// Matches formatted (123.456.789-01) or unformatted (12345678901) 11-digit CPFs
-// bounded by non-digit characters so we don't slice longer numbers.
-var cpfRegex = regexp.MustCompile(`(?:^|[^0-9])(\d{3}\.?\d{3}\.?\d{3}-?\d{2})(?:[^0-9]|$)`)
+// Matches formatted (XXX.XXX.XXX-XX) or unformatted 11-digit CPFs.
+// Boundaries are verified in Go (hasDigitBoundary) so adjacent values in CSVs
+// like "CPF1,CPF2" do not consume each other's delimiter.
+var cpfRegex = regexp.MustCompile(`\d{3}\.?\d{3}\.?\d{3}-?\d{2}`)
 
 // IsValidCPF validates a Brazilian CPF using the official modulo-11 check digits.
 func IsValidCPF(raw string) bool {
@@ -41,12 +42,15 @@ func IsValidCPF(raw string) bool {
 	return rem == int(digits[10]-'0')
 }
 
-// FindCPFs returns all valid CPF matches and their 1-based column positions on a line.
+// FindCPFs returns all valid CPF matches on a line.
 func FindCPFs(line string) []RawMatch {
 	var matches []RawMatch
-	locs := cpfRegex.FindAllStringSubmatchIndex(line, -1)
+	locs := cpfRegex.FindAllStringIndex(line, -1)
 	for _, loc := range locs {
-		start, end := loc[2], loc[3]
+		start, end := loc[0], loc[1]
+		if !hasDigitBoundary(line, start, end) {
+			continue
+		}
 		candidate := line[start:end]
 		if IsValidCPF(candidate) {
 			matches = append(matches, RawMatch{
@@ -59,10 +63,25 @@ func FindCPFs(line string) []RawMatch {
 	return matches
 }
 
+func isDigit(b byte) bool {
+	return b >= '0' && b <= '9'
+}
+
+// hasDigitBoundary ensures the match is not a slice inside a longer numeric token.
+func hasDigitBoundary(s string, start, end int) bool {
+	if start > 0 && isDigit(s[start-1]) {
+		return false
+	}
+	if end < len(s) && isDigit(s[end]) {
+		return false
+	}
+	return true
+}
+
 func onlyDigits(s string) string {
 	out := make([]byte, 0, len(s))
 	for i := 0; i < len(s); i++ {
-		if s[i] >= '0' && s[i] <= '9' {
+		if isDigit(s[i]) {
 			out = append(out, s[i])
 		}
 	}

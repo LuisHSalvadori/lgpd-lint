@@ -43,3 +43,32 @@ func TestScanPath(t *testing.T) {
 		t.Fatalf("expected 2 findings (CPF + email), got %d: %+v", len(res.Findings), res.Findings)
 	}
 }
+
+func TestScanPathRespectsLGPDignore(t *testing.T) {
+	dir := t.TempDir()
+
+	if err := os.WriteFile(filepath.Join(dir, ".lgpdignore"), []byte("*_fixture.csv\nfixtures/\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "users_fixture.csv"), []byte("529.982.247-25"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fixDir := filepath.Join(dir, "fixtures")
+	if err := os.Mkdir(fixDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(fixDir, "dump.sql"), []byte("529.982.247-25"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "real.txt"), []byte("529.982.247-25"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := ScanPath(dir, detector.DefaultOptions())
+	if err != nil {
+		t.Fatalf("ScanPath failed: %v", err)
+	}
+	if len(res.Findings) != 1 || res.Findings[0].File != "real.txt" {
+		t.Fatalf("expected only real.txt finding, got: %+v", res.Findings)
+	}
+}
