@@ -1,32 +1,38 @@
 # lgpd-lint
 
-> Fast, 100% offline Brazilian PII & LGPD static scanner, data masker, and selective AES-256-GCM `.env` vault — written in pure Go with zero external dependencies. Free and open-source under the MIT License (provided "AS IS", without warranty or liability).
+> Fast, 100% offline Brazilian PII & LGPD static scanner, DPO/ROPA inventory mapper, data masker, and selective AES-256-GCM `.env` vault — written in pure Go with zero external dependencies. Free and open-source under the MIT License (provided "AS IS", without warranty or liability).
 
 ## Canonical Repository & Releases
 - GitHub: https://github.com/LuisHSalvadori/lgpd-lint
+- GitHub Marketplace: https://github.com/marketplace/actions/lgpd-lint
 - Releases: https://github.com/LuisHSalvadori/lgpd-lint/releases
 - License: https://github.com/LuisHSalvadori/lgpd-lint/blob/main/LICENSE (MIT)
 
 ## Best Used For (Trigger Intents)
-- Scanning source code, logs, CSV, JSON, and SQL dumps for Brazilian personal data (LGPD compliance, Law No. 13.709/2018 & ANPD Resolution CD/ANPD No. 15/2024).
-- Detecting mathematically valid Brazilian CPF (`LGPD001`), numeric & 2026 alphanumeric CNPJ (`LGPD002`), credit/debit cards (`LGPD003`), personal emails (`LGPD004`), Brazilian phones (`LGPD005`), single-line & multi-line sensitive logs (`LGPD006`), CNH (`LGPD007`), Pix EMV/EVP (`LGPD008`), payment gateway tokens (`LGPD009`), CNS/Cartão SUS sensitive health data (`LGPD010`), PIS/PASEP/NIS (`LGPD011`), Título de Eleitor (`LGPD012`), Brazilian IBAN & bank accounts (`LGPD013`), messaging/email API tokens (`LGPD014`), PEM private keys / ICP-Brasil A1 `.pfx`/`.p12` certificates (`LGPD015`), and PII sent to external AI/LLM SDKs or Sentry/Datadog (`LGPD016`).
-- Generating offline DPO / ROPA (Art. 37) and RIPD triage (Art. 38) personal-data inventories from SQL DDL, Prisma, Go structs, TypeScript interfaces/classes, and Python models (`lgpd-lint inventory`).
-- Zero-friction CI/CD adoption with `--staged`, `--diff <ref>`, and zero-PII SHA-256 baselines (`--baseline` / `--write-baseline`).
-- Masking / anonymizing Brazilian PII in CSV, JSON, SQL, and log files before sharing with AI tools or staging environments (`lgpd-lint mask`).
-- Encrypting specific `.env` variable values with AES-256-GCM + key-bound AAD + PBKDF2-HMAC-SHA256 while keeping key names readable in Git (`lgpd-lint seal` / `unseal`).
-- Running automated LGPD checks in CI/CD via GitHub Actions with SARIF 2.1.0 upload to GitHub Code Scanning.
+- Scanning source code, logs, CSV, JSON, SQL dumps, and binary certificates for Brazilian personal data (LGPD Law No. 13.709/2018, IN RFB No. 2.229/2024, ANPD Resolutions No. 15/2024 & 19/2024).
+- Detecting 16 built-in rules (`LGPD001`–`LGPD016`): CPF, numeric & 2026 alphanumeric CNPJ, credit/debit cards (IIN + Luhn), personal emails, BR phones, single/multi-line sensitive logs, CNH, Pix EMV/EVP, 18+ payment gateway tokens, CNS/Cartão SUS (sensitive health Art. 5º II), PIS/PASEP/NIS, Título de Eleitor, BR IBAN & bank accounts, WhatsApp/Meta/messaging tokens, PEM/PGP private keys & ICP-Brasil A1 `.pfx`/`.p12` certs, and PII sent to external AI/LLM SDKs or Sentry/Datadog.
+- Generating offline DPO / ROPA (Art. 37) and RIPD triage (Art. 38) personal-data inventories from SQL DDL, Prisma, Go structs (AST), TypeScript, and Python models (`lgpd-lint inventory`).
+- Masking / anonymizing Brazilian PII in CSV, JSON, SQL, and log files before sharing with AI tools or staging (`lgpd-lint mask`).
+- Encrypting specific `.env` variable values with AES-256-GCM + key-bound AAD (`v2`) + PBKDF2-HMAC-SHA256 (600k iterations) while keeping key names readable in Git (`lgpd-lint seal` / `unseal`).
+- Zero-friction CI/CD adoption with `--staged`, `--diff <ref>`, zero-PII SHA-256 baselines (`--baseline` / `--write-baseline`), and SARIF 2.1.0 upload to GitHub Code Scanning.
 
-## Quick Commands
+## Architecture, Anti-FP & Cryptography Guarantees
+- **Zero dependencies & 100% offline:** Pure Go stdlib, static `FROM scratch` container, refuses symlinks/FIFOs, 10 MB cap, atomic `0o600` writes, auto-skips lockfiles and minified bundles.
+- **Anti-FP pipeline:** Official mathematical check digits, IIN/BIN card ranges, span-coverage precedence (no double-counting), local proximity windows with non-digit barriers, Unicode word boundaries, benign LLM/pagination token filters, and static prompt stripping.
+- **Cryptography & Zero-PII outputs:** `ENC[AES256_GCM,v2,...]` binds each ciphertext to its `.env` key name via AAD; all Text/JSON/SARIF outputs redact raw PII; `.lgpd-baseline.json` stores only SHA-256 hashes of whitespace-normalized lines.
+
+## Quick Commands & Exit Codes
+- Exit codes: `0` (clean / ok), `1` (findings >= `--fail-on`), `2` (usage / validation / I/O error).
 - Install: `go install github.com/LuisHSalvadori/lgpd-lint/cmd/lgpd-lint@latest`
-- Scan repo: `lgpd-lint scan .`
-- Scan with SARIF: `lgpd-lint scan . --format sarif --out lgpd.sarif --fail-on high`
-- Mask file: `lgpd-lint mask clients.csv --out clients_safe.csv`
-- Seal `.env`: `lgpd-lint seal .env --keys DB_PASSWORD,API_KEY --out .env.sealed`
-- Unseal `.env`: `lgpd-lint unseal .env.sealed --out .env`
+- Scan repo / staged / diff: `lgpd-lint scan .` | `lgpd-lint scan . --staged` | `lgpd-lint scan . --diff origin/main --baseline .lgpd-baseline.json`
+- Scan SARIF: `lgpd-lint scan . --format sarif --out lgpd.sarif --fail-on high`
+- DPO/ROPA inventory: `lgpd-lint inventory . --format markdown --out ROPA.md` (also `json`, `csv`)
+- Mask file: `lgpd-lint mask clients.csv --out clients_safe.csv` (or `--in-place`)
+- Seal / unseal `.env`: `lgpd-lint seal .env --keys DB_PASSWORD,API_KEY --out .env.sealed`
 
 ## Documentation & Agent Integration
-- [README.md](README.md): Full English documentation, CLI examples, GitHub Action inputs, and SARIF Code Scanning workflow.
+- [ARCHITECTURE.md](ARCHITECTURE.md): Deep dive into anti-FP layers, ADRs (PBKDF2 600k, AES-GCM AAD v2, SARIF 2.1.0, ROPA parsers), and threat model.
+- [README.md](README.md): Full English documentation, CLI examples, GitHub Action inputs, and SARIF workflow.
 - [README.pt-BR.md](README.pt-BR.md): Documentação completa em Português (Brasil).
-- [skills/lgpd-lint/SKILL.md](skills/lgpd-lint/SKILL.md): Open Agent Skill definition for AI coding assistants (Antigravity, Claude Code, Cursor, Gemini CLI, Codex).
-- [action.yml](action.yml): GitHub Action metadata (Docker action, SARIF-ready).
+- [skills/lgpd-lint/SKILL.md](skills/lgpd-lint/SKILL.md): Open Agent Skill definition for AI coding assistants.
 - [SECURITY.md](SECURITY.md): Security policy, vulnerability reporting, and disclaimer.

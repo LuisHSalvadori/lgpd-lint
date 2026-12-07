@@ -112,6 +112,19 @@ echo "your-master-key" | lgpd-lint unseal .env.sealed --passphrase-stdin --out .
 
 ---
 
+## Architecture & Security Design
+
+`lgpd-lint` is engineered for **high signal-to-noise** and **minimal attack surface**:
+- **Zero third-party dependencies:** Pure Go 1.24 stdlib (`CGO_ENABLED=0` static binary in `FROM scratch`), eliminating transitive supply-chain risk.
+- **Six-layer anti-false-positive pipeline:** Official check digits, IIN/BIN card filtering, span-coverage precedence (no double-counting), local proximity windows with non-digit barriers, Unicode word boundaries (`órgão`/`lápis`), and benign token / lockfile filtering.
+- **Defense-in-depth cryptography:** `ENC[AES256_GCM,v2,...]` binds every `.env` ciphertext to its variable name via **key-bound AAD** (preventing ciphertext swapping), derives keys with **PBKDF2-HMAC-SHA256 (600,000 iterations, OWASP)**, uses fresh random salts/nonces, and clears key buffers from memory.
+- **Zero-PII outputs & hardened I/O:** Reports redact matched values and strip ANSI escapes; `.lgpd-baseline.json` stores only SHA-256 hashes; CSV exports block Formula Injection; symlinks/FIFOs are refused; files are written atomically with `0o600`.
+- **Exit codes:** `0` (clean / success), `1` (findings `>= --fail-on`), `2` (invalid flags / Git / I/O error). Run `lgpd-lint rules` to inspect all 16 rules.
+
+> **Deep dive:** See [ARCHITECTURE.md](ARCHITECTURE.md) (Mermaid diagram, ADRs, Threat Model) and [SECURITY.md](SECURITY.md).
+
+---
+
 ## Installation
 
 ### Via Go

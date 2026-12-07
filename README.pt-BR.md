@@ -8,7 +8,7 @@ Scanner, anonimizador de PII brasileiro e cofre seletivo de `.env` focado na **L
 [![GitHub Marketplace](https://img.shields.io/badge/Marketplace-LGPD%20Lint-blue?logo=github)](https://github.com/marketplace/actions/lgpd-lint)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-- **CLI rápida em binário único** (Windows, Linux e macOS) — sem dependências externas.
+- **CLI rápida em binário único** (Windows, Linux e macOS) — zero dependências externas, eliminando risco de *supply-chain*.
 - **GitHub Action pronta** com suporte a **SARIF 2.1.0** (integra direto na aba *Security* do GitHub).
 - **Skill de IA inclusa** (`skills/lgpd-lint/SKILL.md`) para agentes de código auditarem e mascararem dados automaticamente.
 
@@ -97,8 +97,8 @@ Exemplo:
 
 ---
 
-### 4. `seal` / `unseal` — Criptografia seletiva de variáveis `.env`
-Criptografa apenas os **valores** escolhidos usando **AES-256-GCM** + **PBKDF2-HMAC-SHA256** (600.000 iterações, *salt* e *nonce* aleatórios por valor), mantendo os nomes das variáveis e comentários legíveis no Git:
+### 4. `seal` / `unseal` — Criptografia seletiva de variáveis `.env` (AES-256-GCM + AAD)
+Criptografa apenas os **valores** escolhidos usando **AES-256-GCM** com **AAD vinculado ao nome da variável** (impedindo troca de ciphertext entre chaves) + **PBKDF2-HMAC-SHA256** (600.000 iterações OWASP, *salt* e *nonce* aleatórios por valor), mantendo os nomes das variáveis, `export` e comentários legíveis no Git:
 
 ```bash
 # Prompt interativo oculto (não salva a senha no histórico do terminal)
@@ -108,6 +108,19 @@ lgpd-lint seal .env --keys DB_PASSWORD,API_KEY --out .env.sealed
 LGPD_LINT_KEY="sua-senha-mestre" lgpd-lint seal .env --keys DB_PASSWORD --out .env.sealed
 echo "sua-senha-mestre" | lgpd-lint unseal .env.sealed --passphrase-stdin --out .env
 ```
+
+---
+
+## Arquitetura e Decisões de Segurança
+
+O `lgpd-lint` foi projetado para **baixo falso positivo** e **superfície mínima de ataque**:
+- **Zero dependências externas:** Go 1.24 puro (`CGO_ENABLED=0` em imagem `FROM scratch`), eliminando risco de *supply-chain*.
+- **Pipeline anti-falso-positivo em 6 camadas:** dígitos verificadores oficiais, faixas IIN/BIN em cartões, precedência por *spans*, janelas de proximidade local, limites Unicode (`órgão`/`lápis`) e filtro de tokens benignos/lockfiles.
+- **Criptografia robusta:** `ENC[AES256_GCM,v2,...]` com **AAD vinculado ao nome da chave**, **PBKDF2-HMAC-SHA256 (600.000 iterações)**, *salt*/*nonce* aleatórios por valor e limpeza de chaves em memória (`clear()`).
+- **Saídas sem vazamento e I/O blindado:** relatórios mascaram valores e removem escapes ANSI; `.lgpd-baseline.json` guarda apenas hashes SHA-256; CSV protege contra *Formula Injection*; symlinks/FIFOs são recusados e escritas são atômicas (`0o600`).
+- **Códigos de saída (Exit Codes):** `0` (limpo/ok), `1` (achados `>= --fail-on`), `2` (erro de uso/Git/I/O). Use `lgpd-lint rules` para listar as 16 regras.
+
+> **Aprofundamento técnico:** veja [ARCHITECTURE.md](ARCHITECTURE.md) (diagrama Mermaid, ADRs e Threat Model), [SECURITY.md](SECURITY.md) e [llms.txt](llms.txt).
 
 ---
 

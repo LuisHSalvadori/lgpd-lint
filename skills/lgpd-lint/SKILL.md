@@ -1,11 +1,11 @@
 ---
 name: lgpd-lint
-description: 100% offline Brazilian PII & LGPD static scanner, data anonymizer, and AES-256-GCM .env vault (Go CLI + GitHub Action). Detects CPF, CNPJ, CNH, credit cards, emails, BR phones, Pix keys/payloads, Mercado Pago/Asaas/Pagar.me tokens, and sensitive logs; masks PII in CSV/JSON/SQL/logs before sharing with AI or tests; encrypts selective .env variables. Use for LGPD compliance checks, ANPD readiness, pre-commit privacy audits, sanitizing Brazilian customer data, or sealing .env secrets.
+description: 100% offline Brazilian PII & LGPD static scanner (16 rules LGPD001–LGPD016), DPO/ROPA (Art. 37) & RIPD (Art. 38) schema inventory generator, data anonymizer, and AES-256-GCM .env vault (pure Go CLI + GitHub Action). Detects CPF, numeric/2026 alphanumeric CNPJ, CNH, CNS/SUS health data, PIS/PASEP, Título de Eleitor, credit/debit cards, BR IBAN/bank accounts, emails, BR phones, Pix, 18+ payment gateways, WhatsApp/messaging tokens, PEM/.pfx A1 certs, sensitive logs, and PII sent to AI/LLM SDKs or Sentry/Datadog. Supports --staged, --diff, zero-PII SHA-256 baselines, SARIF 2.1.0, and masking CSV/JSON/SQL/logs. Use for LGPD/ANPD compliance audits, ROPA mapping, pre-commit privacy checks, sanitizing customer data before AI analysis, or sealing .env secrets.
 ---
 
-# lgpd-lint — Brazilian PII, LGPD & Privacy Skill (100% Offline)
+# lgpd-lint — Brazilian PII, LGPD, ROPA & Privacy Skill (100% Offline)
 
-Use the `lgpd-lint` CLI to detect and mitigate Brazilian personal data (PII) and payment gateway token exposures without sending any data to external services.
+Use the `lgpd-lint` CLI to detect and mitigate Brazilian personal data (PII), payment/messaging token exposures, and external AI/telemetry PII leaks without sending any data off-machine.
 
 ## Quick Install (if `lgpd-lint` is not in PATH)
 
@@ -13,25 +13,44 @@ Use the `lgpd-lint` CLI to detect and mitigate Brazilian personal data (PII) and
 go install github.com/LuisHSalvadori/lgpd-lint/cmd/lgpd-lint@latest
 ```
 
+## Exit Codes (Important for Automation)
+- `0`: Clean scan or command succeeded.
+- `1`: Findings detected at or above `--fail-on` severity threshold (not a crash).
+- `2`: Invalid flags, Git error, or file I/O error.
+
+## Agent Guardrails
+- **Never** pass secrets via `--passphrase` on the command line (use `LGPD_LINT_KEY` or `--passphrase-stdin`).
+- Always run `lgpd-lint mask` on customer `.csv`, `.json`, `.sql`, or `.log` files **before** reading or sharing them in LLM prompts or staging environments.
+
 ## When & How to Use
 
-### 1. Audit repositories or files before commit / PR
+### 1. Audit repositories, staged changes, or PR diffs
 ```bash
 lgpd-lint scan .
+lgpd-lint scan . --staged --fail-on high
+lgpd-lint scan . --diff origin/main --baseline .lgpd-baseline.json --fail-on high
+lgpd-lint scan . --write-baseline .lgpd-baseline.json
 ```
-- Structured JSON output: `lgpd-lint scan . --format json`
+- Structured JSON: `lgpd-lint scan . --format json`
 - GitHub Code Scanning (SARIF 2.1.0): `lgpd-lint scan . --format sarif --out lgpd.sarif --fail-on high`
-- Filter severity: `lgpd-lint scan . --min-severity medium --fail-on high`
-- Suppress intentional false positives: add `lgpd-lint:ignore` on a line, or configure `.lgpdignore` (supports UTF-8, `**`, `dir/`, `/root`, and `!negation`).
+- Disable specific heuristics if needed: `--no-logs`, `--no-sinks`, `--min-severity medium`
+- Suppress intentional false positives: add `lgpd-lint:ignore` on a line, or configure `.lgpdignore` (UTF-8, `**`, `dir/`, `/root`, `!negation`).
 
-### 2. Mask Brazilian PII before analyzing or sharing files with AI / staging
-Whenever a `.csv`, `.json`, `.sql`, or `.log` file contains real customer data (CPF, CNPJ, CNH, credit cards, emails, BR phones, Pix, BR gateway tokens), mask it first:
+### 2. Generate a DPO / ROPA (Art. 37) & RIPD (Art. 38) Personal-Data Inventory
+Parses SQL DDL, Prisma, Go structs (AST), TypeScript, and Python models offline:
+```bash
+lgpd-lint inventory . --format markdown --out ROPA.md
+lgpd-lint inventory . --format json --min-risk medio --out ropa.json
+lgpd-lint inventory . --format csv --out ropa.csv
+```
+
+### 3. Mask Brazilian PII & Tokens before analyzing or sharing files
 ```bash
 lgpd-lint mask input.csv --out input_safe.csv
+lgpd-lint mask --in-place logs.txt
 ```
 
-### 3. Encrypt selective `.env` variables (AES-256-GCM + key-bound AAD)
-Protect specific secret values while keeping variable names and comments readable in Git:
+### 4. Encrypt selective `.env` variables (AES-256-GCM + Key-Bound AAD v2)
 ```bash
 # Interactive hidden terminal prompt (recommended for humans):
 lgpd-lint seal .env --keys DB_PASSWORD,API_KEY --out .env.sealed
@@ -41,10 +60,10 @@ LGPD_LINT_KEY="<master-key>" lgpd-lint seal .env --keys DB_PASSWORD --out .env.s
 LGPD_LINT_KEY="<master-key>" lgpd-lint unseal .env.sealed --out .env
 ```
 
-## Built-in Rules (LGPD Law No. 13.709/2018, IN RFB 2.229/2024 & ANPD Resolution No. 15/2024)
-- `LGPD001` (HIGH): Valid Brazilian CPF (modulo-11 check digits)
-- `LGPD002` (MEDIUM): Valid Brazilian CNPJ — numeric & 2026 alphanumeric
-- `LGPD003` (CRITICAL): Valid credit/debit card number (IIN/BIN + Luhn)
+## Built-in Rules (`LGPD001`–`LGPD016`)
+- `LGPD001` (HIGH): Valid Brazilian CPF (modulo-11)
+- `LGPD002` (MEDIUM): Valid Brazilian CNPJ — numeric & 2026 alphanumeric (IN RFB nº 2.229/2024)
+- `LGPD003` (CRITICAL): Valid credit/debit card (IIN/BIN + Luhn)
 - `LGPD004` (LOW): Personal email address exposed
 - `LGPD005` (LOW): Brazilian phone number exposed
 - `LGPD006` (HIGH): Sensitive data logging (single-line & multi-line)
@@ -56,12 +75,7 @@ LGPD_LINT_KEY="<master-key>" lgpd-lint unseal .env.sealed --out .env
 - `LGPD012` (HIGH): Valid Brazilian Título de Eleitor (TSE checksum)
 - `LGPD013` (HIGH): Valid Brazilian IBAN (Mod-97) & bank agency + account
 - `LGPD014` (CRITICAL): Messaging/email API token (WhatsApp/Meta, Z-API, Evolution API, SendGrid, Resend, Twilio, Telegram)
-- `LGPD015` (CRITICAL): PEM private keys & ICP-Brasil A1 certificates (`.pfx`/`.p12`)
+- `LGPD015` (CRITICAL): PEM/PGP private keys & ICP-Brasil A1 certificates (`.pfx`/`.p12`)
 - `LGPD016` (HIGH): Sensitive data sent to external AI/LLM SDKs (OpenAI, Anthropic, Gemini, LangChain) or observability/error trackers (Sentry, Datadog, Bugsnag, NewRelic)
 
-### 4. Generate a DPO / ROPA (Art. 37) & RIPD (Art. 38) Data Inventory
-```bash
-lgpd-lint inventory . --format markdown --out ROPA.md
-```
-
-> **Disclaimer:** Free MIT open-source technical tool provided "AS IS" with no warranty or liability. Does not replace legal counsel or a DPO.
+> **Deep dive:** See [ARCHITECTURE.md](../../ARCHITECTURE.md). Free MIT open-source technical tool provided "AS IS" with no warranty or liability; does not replace legal counsel or a DPO.

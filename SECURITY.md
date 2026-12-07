@@ -17,8 +17,12 @@ Please include a clear description and minimal reproduction steps. You can expec
 
 ## Security Design Principles
 - **100% offline:** `lgpd-lint` never makes network requests or sends scanned files/PII to external services.
-- **Zero external dependencies:** Pure Go standard library (`go.mod` has no third-party dependencies).
-- **Authenticated encryption:** `seal`/`unseal` uses AES-256-GCM with key-bound AAD (`ENC[AES256_GCM,v2,...]`) and PBKDF2-HMAC-SHA256 (600,000 iterations) with fresh random salts and nonces.
+- **Zero external dependencies:** Pure Go standard library (`go.mod` has no third-party dependencies), eliminating transitive supply-chain risk.
+- **Authenticated encryption (`seal`/`unseal`):** Uses AES-256-GCM with **key-bound AAD** (`ENC[AES256_GCM,v2,...]`) to prevent ciphertext swapping between `.env` keys, PBKDF2-HMAC-SHA256 (600,000 iterations, OWASP), fresh random salts/nonces per value, pre-KDF payload validation, and memory clearing (`clear()`).
+- **Zero-PII outputs & baselines:** Reports (`text`, `json`, `sarif`) redact matched values (`RedactPreview`, `RedactLogSnippet`, `RedactSinkSnippet`) and sanitize ANSI/control chars; `.lgpd-baseline.json` stores only SHA-256 hashes; CSV exports neutralize Formula Injection.
+- **Filesystem hardening:** Refuses symlinks, FIFOs, sockets, and devices (`os.Lstat` + `IsRegular`), enforces file size caps, and writes output files atomically with `0o600` permissions.
+
+For the full threat model and architectural rationale, see [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## License & No-Liability Disclaimer
 
