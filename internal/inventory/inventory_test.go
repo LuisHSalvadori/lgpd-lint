@@ -228,11 +228,19 @@ func TestInventoryFrontendTrackersAndArt33(t *testing.T) {
 import Script from "next/script";
 export default function RootLayout() {
   return (
-    <>
+    <div className="gtm-container" id="gtm-wrapper">
       <Script src="https://www.googletagmanager.com/gtag/js?id=G-ABC1234567" />
       <Script src="https://static.cloudflareinsights.com/beacon.min.js" />
-      {/* comment: fbq('init', '123') */}
-    </>
+      <!-- Meta Pixel --><script src="https://connect.facebook.net/en_US/fbevents.js"></script>
+      <!--
+        <script src="https://static.hotjar.com/c/hotjar-123.js"></script>
+      -->
+      {/*
+        fbq('init', '999')
+      */}
+      <Script src="https://widget.intercom.io/widget/abc" />
+      <Script src="https://d335luupugsy2.cloudfront.net/js/loader-scripts/abc.js" />
+    </div>
   );
 }
 `
@@ -240,7 +248,7 @@ export default function RootLayout() {
 export function trackPage() {
   window.gtag("event", "page_view");
   window.gtag("config", "G-ABC1234567");
-  window.fbq("track", "PageView");
+  const ok = true; // gtag("config", "G-COMMENTED")
   window.hj("event", "ignored"); // lgpd-lint:ignore
 }
 `
@@ -256,12 +264,14 @@ export function trackPage() {
 		t.Fatalf("Scan failed: %v", err)
 	}
 
-	if rep.Summary.TrackersCount != 4 {
-		t.Fatalf("expected 4 tracker entries (GA4 in layout, Cloudflare in layout, GA4 deduped in analytics, Meta Pixel in analytics), got %d: %+v",
-			rep.Summary.TrackersCount, rep.Trackers)
+	// Expected: GA4 (analytics.ts), GA4 (layout.tsx), Cloudflare (layout.tsx), Meta Pixel (layout.tsx), Intercom (layout.tsx), RD Station (layout.tsx) = 6
+	// NOT expected: GTM (lowercase gtm-container), Hotjar (multi-line HTML comment + lgpd-lint:ignore)
+	if rep.Summary.TrackersCount != 6 {
+		t.Fatalf("expected 6 tracker entries, got %d: %+v", rep.Summary.TrackersCount, rep.Trackers)
 	}
-	if rep.Summary.InternationalTransferCount != 4 {
-		t.Fatalf("expected 4 international transfers, got %d", rep.Summary.InternationalTransferCount)
+	// RD Station is domestic (internationalTransfer: false), the other 5 are international
+	if rep.Summary.InternationalTransferCount != 5 {
+		t.Fatalf("expected 5 international transfers, got %d", rep.Summary.InternationalTransferCount)
 	}
 
 	var md bytes.Buffer
@@ -270,10 +280,14 @@ export function trackPage() {
 	}
 	mdStr := md.String()
 	for _, want := range []string{
-		"Operadores Externos, Cookies e Transferência Internacional (Art. 33 LGPD)",
+		"## 2. Operadores Externos, Cookies e Transferência Internacional (Art. 33 LGPD)",
+		"## 3. Checklist DPO",
 		"Google Analytics (GA4 / gtag)",
 		"Cloudflare Web Analytics",
 		"Meta / Facebook Pixel",
+		"Intercom",
+		"RD Station",
+		"**AVALIAR**",
 	} {
 		if !strings.Contains(mdStr, want) {
 			t.Errorf("markdown report missing %q", want)

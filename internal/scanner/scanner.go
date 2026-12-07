@@ -51,18 +51,16 @@ var DefaultIgnoredDirs = map[string]bool{
 }
 
 const (
-	// minifiedHeaderProbeBytes is the sample size inspected for single-line minified web bundles.
-	minifiedHeaderProbeBytes = 4096
-	// minifiedLineMaxBytes skips individual mega-lines in web bundles (.js/.css/.html/.svg)
-	// such as Next.js/Webpack chunks that follow a short license header.
+	// minifiedLineMaxBytes skips individual mega-lines in JS/CSS bundles
+	// (e.g. Webpack/Next.js/Vite chunks) without skipping lines 2..N of normal files.
 	minifiedLineMaxBytes = 16384
 )
 
-// isMinifiableWebExt returns true for frontend bundle extensions where huge single-line
-// content indicates generated/minified output (never applies to .json/.csv/.sql/.env).
+// isMinifiableWebExt returns true for JS/CSS bundle extensions where individual >16 KB lines
+// indicate generated/minified bundles (never applies to .json/.csv/.sql/.env/.html/.svg).
 func isMinifiableWebExt(ext string) bool {
 	switch ext {
-	case ".js", ".mjs", ".cjs", ".css", ".html", ".htm", ".svg":
+	case ".js", ".mjs", ".cjs", ".css":
 		return true
 	default:
 		return false
@@ -329,20 +327,12 @@ func scanFile(absPath, displayPath string, opts detector.Options) ([]detector.Fi
 	ext := strings.ToLower(filepath.Ext(absPath))
 	webBundleExt := isMinifiableWebExt(ext)
 
-	header := make([]byte, minifiedHeaderProbeBytes)
+	header := make([]byte, 512)
 	n, err := f.Read(header)
 	if err != nil && err != io.EOF {
 		return nil, false, err
 	}
-	nullCheckLen := n
-	if nullCheckLen > 512 {
-		nullCheckLen = 512
-	}
-	if bytes.IndexByte(header[:nullCheckLen], 0) != -1 {
-		return nil, false, nil
-	}
-	// Skip minified JS/CSS/HTML/SVG bundles without a ".min." suffix (e.g. Next.js/Vite chunks)
-	if webBundleExt && n == minifiedHeaderProbeBytes && bytes.IndexByte(header[:n], '\n') == -1 {
+	if bytes.IndexByte(header[:n], 0) != -1 {
 		return nil, false, nil
 	}
 
@@ -361,6 +351,9 @@ func scanFile(absPath, displayPath string, opts detector.Options) ([]detector.Fi
 		lineNum++
 		text := sc.Text()
 		if webBundleExt && len(text) > minifiedLineMaxBytes {
+			// Advance multi-line trackers so skipping a minified line cannot desync paren depth
+			logTracker.AdvanceOnly(text)
+			sinkTracker.AdvanceOnly(text)
 			continue
 		}
 		lineFindings := detector.ScanLineWithTrackers(displayPath, lineNum, text, opts, &logTracker, &sinkTracker)

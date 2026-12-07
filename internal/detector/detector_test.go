@@ -76,14 +76,18 @@ func TestFindEmails(t *testing.T) {
 	if got := FindEmails("docs: user@example.com e noreply@empresa.com.br"); len(got) != 0 {
 		t.Fatalf("expected placeholder/noreply emails to be ignored, got %d", len(got))
 	}
-	// Functional/institutional & DPO mailboxes (Art. 5º I / Art. 41 § 1º) must be ignored
-	roleLine := "contato@site.com.br dpo@empresa.com.br privacidade@org.br dpo+lgpd@org.br suporte@app.io security@domain.dev sac@loja.com.br"
+	// Functional/institutional & DPO mailboxes on corporate domains (Art. 5º I / Art. 41 § 1º) must be ignored by FindEmails
+	roleLine := "contato@site.com.br dpo@empresa.com.br privacidade@org.br suporte@app.io security@domain.dev sac@loja.com.br"
 	if got := FindEmails(roleLine); len(got) != 0 {
 		t.Fatalf("expected institutional/DPO role emails to be ignored, got %+v", got)
 	}
-	// Personal emails containing a role word as part of a person's name must STILL be detected
-	if got := FindEmails("contato.joao@empresa.com.br"); len(got) != 1 {
-		t.Fatalf("expected personal email contato.joao@empresa.com.br to be detected, got %d", len(got))
+	// Consumer freemail and +subaddress personal emails must STILL be detected by FindEmails
+	if got := FindEmails("contato.joao@empresa.com.br dev@gmail.com dpo+maria.silva@empresa.com.br"); len(got) != 3 {
+		t.Fatalf("expected 3 personal emails (named/freemail/subaddress), got %d: %+v", len(got), got)
+	}
+	// FindAllEmails (used by lgpd-lint mask) must STILL match corporate role emails so dumps are redacted
+	if got := FindAllEmails("contato@site.com.br vendas@cliente.com.br user@example.com"); len(got) != 2 {
+		t.Fatalf("expected FindAllEmails to match 2 real emails (skipping only example.com), got %d: %+v", len(got), got)
 	}
 }
 

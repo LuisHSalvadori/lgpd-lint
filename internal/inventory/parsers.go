@@ -214,6 +214,10 @@ func isTestFile(p string) bool {
 		strings.HasSuffix(lower, ".test.js") ||
 		strings.HasSuffix(lower, ".spec.jsx") ||
 		strings.HasSuffix(lower, ".test.jsx") ||
+		strings.HasSuffix(lower, ".spec.mjs") ||
+		strings.HasSuffix(lower, ".test.mjs") ||
+		strings.HasSuffix(lower, ".spec.cjs") ||
+		strings.HasSuffix(lower, ".test.cjs") ||
 		strings.HasPrefix(lower, "test_") && strings.HasSuffix(lower, ".py") ||
 		strings.HasSuffix(lower, "_test.py")
 }

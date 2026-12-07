@@ -160,18 +160,24 @@ func TestScanSkipsModernBuildDirsAndMinifiedWebBundles(t *testing.T) {
 		}
 	}
 
-	// Minified JS bundle WITHOUT ".min.js" suffix (> 4 KB single line) must be skipped
-	bigChunk := make([]byte, 5000)
+	// Minified JS bundle WITHOUT ".min.js" suffix (> 16 KB single line) must be skipped
+	bigChunk := make([]byte, 17000)
 	for i := range bigChunk {
 		bigChunk[i] = 'a'
 	}
-	copy(bigChunk[4500:], "529.982.247-25")
+	copy(bigChunk[16500:], "529.982.247-25")
 	if err := os.WriteFile(filepath.Join(dir, "chunk-abc123.js"), bigChunk, 0o600); err != nil {
 		t.Fatal(err)
 	}
 
-	// Single-line JSON data dump (> 4 KB) must STILL be scanned (never skipped as web bundle)
-	bigJSON := make([]byte, 5000)
+	// File with a long line 1 (>16 KB) followed by a normal line 2 MUST still scan line 2 (no whole-file bypass)
+	multiLine := append(append([]byte{}, bigChunk...), []byte("\nconst cpf = '529.982.247-25';\n")...)
+	if err := os.WriteFile(filepath.Join(dir, "hybrid.js"), multiLine, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Single-line JSON data dump (> 16 KB) must STILL be scanned (never skipped as web bundle)
+	bigJSON := make([]byte, 17000)
 	for i := range bigJSON {
 		bigJSON[i] = ' '
 	}
@@ -184,7 +190,7 @@ func TestScanSkipsModernBuildDirsAndMinifiedWebBundles(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ScanPath failed: %v", err)
 	}
-	if len(res.Findings) != 1 || res.Findings[0].File != "dump.json" {
-		t.Fatalf("expected only dump.json finding, got: %+v", res.Findings)
+	if len(res.Findings) != 2 {
+		t.Fatalf("expected 2 findings (dump.json + hybrid.js line 2), got %d: %+v", len(res.Findings), res.Findings)
 	}
 }

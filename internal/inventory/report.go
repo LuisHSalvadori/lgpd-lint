@@ -37,11 +37,21 @@ func FormatMarkdown(w io.Writer, rep Report) error {
 		rep.Summary.TrackersCount, rep.Summary.InternationalTransferCount)
 
 	ripdLabel := "NÃO (apenas dados comuns/baixo risco)"
+	hasHighRiskTracker := false
+	for _, tr := range rep.Trackers {
+		if RiskRank(tr.Risk) >= RiskRank(RiskHigh) {
+			hasHighRiskTracker = true
+			break
+		}
+	}
 	if rep.Summary.RIPDRecommended {
 		ripdLabel = fmt.Sprintf("**SIM (%d entidade(s))**", rep.Summary.RIPDEntities)
+	} else if hasHighRiskTracker {
+		ripdLabel = "**AVALIAR** (há operadores/trackers de risco ALTO — ex.: perfilamento/session replay)"
 	}
-	fmt.Fprintf(&b, "| **Recomendação de RIPD (Art. 38)** | %s | Presença de dados sensíveis (Art. 5º, II) e/ou menor (Art. 14) |\n\n", ripdLabel)
+	fmt.Fprintf(&b, "| **Recomendação de RIPD (Art. 38)** | %s | Presença de dados sensíveis (Art. 5º, II), menor (Art. 14) ou perfilamento/replay |\n\n", ripdLabel)
 
+	secNum := 2
 	if len(rep.Entities) > 0 {
 		// Consolidated Entity View
 		b.WriteString("### Visão Consolidada por Entidade\n\n")
@@ -56,8 +66,9 @@ func FormatMarkdown(w io.Writer, rep Report) error {
 				escapeMD(e.Entity), escapeMD(e.File), e.Source, e.FieldCount, strings.ToUpper(string(e.HighestRisk)), ripd)
 		}
 
-		// 2. Detailed Mapping per Entity
-		b.WriteString("\n---\n\n## 2. Mapeamento Detalhado por Entidade\n")
+		// Detailed Mapping per Entity
+		fmt.Fprintf(&b, "\n---\n\n## %d. Mapeamento Detalhado por Entidade\n", secNum)
+		secNum++
 		grouped := make(map[string][]FieldMapping)
 		for _, f := range rep.Fields {
 			key := f.File + "::" + f.Entity
@@ -89,7 +100,8 @@ func FormatMarkdown(w io.Writer, rep Report) error {
 	}
 
 	if len(rep.Trackers) > 0 {
-		b.WriteString("\n---\n\n## 3. Operadores Externos, Cookies e Transferência Internacional (Art. 33 LGPD)\n\n")
+		fmt.Fprintf(&b, "\n---\n\n## %d. Operadores Externos, Cookies e Transferência Internacional (Art. 33 LGPD)\n\n", secNum)
+		secNum++
 		b.WriteString("| Arquivo:Linha | Operador / Tracker | Categoria | Transf. Internacional | Risco | Ação Recomendada |\n")
 		b.WriteString("| :--- | :--- | :--- | :---: | :---: | :--- |\n")
 		for _, tr := range rep.Trackers {
@@ -103,7 +115,7 @@ func FormatMarkdown(w io.Writer, rep Report) error {
 	}
 
 	// DPO Administrative Checklist
-	b.WriteString("\n---\n\n## 4. Checklist DPO — Complementação Administrativa do ROPA (Art. 37 LGPD)\n\n")
+	fmt.Fprintf(&b, "\n---\n\n## %d. Checklist DPO — Complementação Administrativa do ROPA (Art. 37 LGPD)\n\n", secNum)
 	b.WriteString("O código-fonte revela **quais dados** existem e **onde** estão armazenados. Para concluir o ROPA oficial, o DPO deve complementar para cada entidade acima:\n\n")
 	b.WriteString("- [ ] **Finalidade e Hipótese Legal** (Art. 7º ou Art. 11 — ex.: execução de contrato, tutela da saúde, obrigação legal)\n")
 	b.WriteString("- [ ] **Prazo de Retenção e Descarte** (Art. 15 e Art. 16)\n")
@@ -194,6 +206,10 @@ func escapeMD(s string) string {
 	for _, r := range s {
 		if r < 0x20 || r == 0x7f {
 			b.WriteByte(' ')
+			continue
+		}
+		if r == '\\' {
+			b.WriteString(`\\`)
 			continue
 		}
 		if r == '|' {

@@ -170,7 +170,7 @@ func maskLine(line string) (string, Stats) {
 		st.CPFs++
 	}
 
-	for _, m := range detector.FindEmails(line) {
+	for _, m := range detector.FindAllEmails(line) {
 		if overlaps(m.Start, m.End) {
 			continue
 		}

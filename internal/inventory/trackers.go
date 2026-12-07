@@ -1,7 +1,6 @@
 package inventory
 
 import (
-	"bytes"
 	"regexp"
 	"strings"
 )
@@ -26,7 +25,7 @@ var externalTrackerRules = []trackerRule{
 		article:               "LGPD Art. 7º, I, Art. 33 e Res. CD/ANPD nº 19/2024",
 		risk:                  RiskMedium,
 		action:                "Exigir consentimento prévio (banner de cookies / Consent Mode v2), documentar transferência EUA (Art. 33) e listar na Política de Privacidade.",
-		pattern:               regexp.MustCompile(`(?i)(?:googletagmanager\.com/gtag|google-analytics\.com/(?:analytics|g/collect|ga\.js)|\bgtag\s*\(\s*['"](?:config|event|js)['"])`),
+		pattern:               regexp.MustCompile(`(?i)(?:googletagmanager\.com/gtag|google-analytics\.com/(?:analytics|g/collect|ga\.js)|\bgtag\s*\(\s*['"](?:config|event|js)['"]|<GoogleAnalytics\b|@next/third-parties/google)`),
 	},
 	{
 		provider:              "Google Tag Manager (GTM)",
@@ -36,7 +35,8 @@ var externalTrackerRules = []trackerRule{
 		article:               "LGPD Art. 6º, VI, Art. 33 e Res. CD/ANPD nº 19/2024",
 		risk:                  RiskMedium,
 		action:                "Auditar tags disparadas no GTM, integrar com Consent Mode e listar operadores ativos na Política de Privacidade.",
-		pattern:               regexp.MustCompile(`(?i)(?:googletagmanager\.com/gtm\.js|\bGTM-[A-Z0-9]{6,10}\b)`),
+		// Keep GTM-XXXXXX case-sensitive so lowercase CSS/HTML tokens like "gtm-container" or "gtm-script" never match.
+		pattern: regexp.MustCompile(`(?:(?i:googletagmanager\.com/gtm\.js)|\bGTM-[A-Z0-9]{6,10}\b)`),
 	},
 	{
 		provider:              "Google AdSense / Google Ads",
@@ -136,7 +136,7 @@ var externalTrackerRules = []trackerRule{
 		article:               "LGPD Art. 6º, VI e Art. 33",
 		risk:                  RiskMedium,
 		action:                "Mapear todos os destinos conectados no Segment e restringir envio de PII em analytics.identify().",
-		pattern:               regexp.MustCompile(`(?i)(?:cdn\.segment\.com/analytics\.js|\banalytics\.identify\s*\()`),
+		pattern:               regexp.MustCompile(`(?i)(?:cdn\.segment\.com/analytics\.js|@segment/analytics-next|\bAnalyticsBrowser\.load\s*\()`),
 	},
 	{
 		provider:              "Sentry",
@@ -169,42 +169,86 @@ var externalTrackerRules = []trackerRule{
 		pattern:               regexp.MustCompile(`(?i)(?:static\.cloudflareinsights\.com/beacon|cloudflareinsights\.com)`),
 	},
 	{
-		provider:              "Plausible / Umami / Vercel Analytics",
+		provider:              "Plausible Analytics",
 		category:              "Analytics (Privacy-First)",
 		internationalTransfer: true,
 		dataCollected:         "Métricas agregadas de visualização de página (sem cookies persistentes)",
-		article:               "LGPD Art. 6º, VI (Transparência)",
+		article:               "LGPD Art. 6º, VI (Transparência) e Art. 33",
 		risk:                  RiskLow,
-		action:                "Documentar na Política de Privacidade como analytics agregado/privacy-first.",
-		pattern:               regexp.MustCompile(`(?i)(?:plausible\.io/js/|@vercel/analytics|analytics\.umami\.is)`),
+		action:                "Documentar na Política de Privacidade como analytics agregado/privacy-first e informar região de hospedagem (UE/self-host).",
+		pattern:               regexp.MustCompile(`(?i)plausible\.io/js/`),
 	},
 	{
-		provider:              "Intercom / HubSpot / Crisp / RD Station",
-		category:              "Chat, CRM & Automação de Marketing",
+		provider:              "Umami Analytics",
+		category:              "Analytics (Privacy-First)",
 		internationalTransfer: true,
-		dataCollected:         "Cookies de identificação, conversas de suporte, nome/e-mail e leads",
+		dataCollected:         "Métricas agregadas de navegação (sem cookies persistentes)",
+		article:               "LGPD Art. 6º, VI (Transparência) e Art. 33",
+		risk:                  RiskLow,
+		action:                "Documentar na Política de Privacidade como analytics agregado/privacy-first e verificar se usa nuvem ou self-host.",
+		pattern:               regexp.MustCompile(`(?i)analytics\.umami\.is`),
+	},
+	{
+		provider:              "Vercel Analytics",
+		category:              "Analytics (Privacy-First)",
+		internationalTransfer: true,
+		dataCollected:         "Métricas agregadas de tráfego e Core Web Vitals",
+		article:               "LGPD Art. 6º, VI (Transparência) e Art. 33",
+		risk:                  RiskLow,
+		action:                "Documentar Vercel como operador na Política de Privacidade (Art. 6º, VI e Art. 33).",
+		pattern:               regexp.MustCompile(`(?i)@vercel/analytics`),
+	},
+	{
+		provider:              "Intercom",
+		category:              "Chat & Suporte",
+		internationalTransfer: true,
+		dataCollected:         "Cookies de identificação, conversas de suporte, nome e e-mail",
 		article:               "LGPD Art. 7º, I/V e Art. 33",
 		risk:                  RiskMedium,
-		action:                "Formalizar contrato de operador (DPA), informar no aviso de privacidade e definir prazo de retenção de leads.",
-		pattern:               regexp.MustCompile(`(?i)(?:widget\.intercom\.io|js\.hs-scripts\.com|client\.crisp\.chat|d335luupugsy2\.cloudfront\.net)`),
+		action:                "Formalizar DPA com operador, informar no aviso de privacidade e definir prazo de retenção do histórico de atendimento.",
+		pattern:               regexp.MustCompile(`(?i)widget\.intercom\.io`),
+	},
+	{
+		provider:              "HubSpot",
+		category:              "CRM & Automação de Marketing",
+		internationalTransfer: true,
+		dataCollected:         "Cookies de rastreamento, formulários de leads, nome e e-mail",
+		article:               "LGPD Art. 7º, I/V e Art. 33",
+		risk:                  RiskMedium,
+		action:                "Formalizar DPA, exigir consentimento para cookies de marketing e documentar transferência internacional (EUA).",
+		pattern:               regexp.MustCompile(`(?i)js\.hs-scripts\.com`),
+	},
+	{
+		provider:              "Crisp Chat",
+		category:              "Chat & Suporte",
+		internationalTransfer: true,
+		dataCollected:         "Cookies de sessão, mensagens de suporte e dados de contato",
+		article:               "LGPD Art. 7º, I/V e Art. 33",
+		risk:                  RiskMedium,
+		action:                "Informar operador na Política de Privacidade e definir política de retenção de conversas.",
+		pattern:               regexp.MustCompile(`(?i)client\.crisp\.chat`),
+	},
+	{
+		provider:              "RD Station",
+		category:              "CRM & Automação de Marketing",
+		internationalTransfer: false,
+		dataCollected:         "Cookies de navegação, conversões de leads, nome e e-mail",
+		article:               "LGPD Art. 7º, I/V e Art. 39 (Operador)",
+		risk:                  RiskMedium,
+		action:                "Formalizar contrato de operador (DPA), coletar consentimento/opt-out de marketing e verificar eventual suboperador internacional (Art. 33).",
+		pattern:               regexp.MustCompile(`(?i)d335luupugsy2\.cloudfront\.net`),
 	},
 }
 
-const (
-	trackerMinifiedProbeBytes = 4096
-	trackerMaxLineBytes       = 16384
-)
+const trackerMaxLineBytes = 16384
 
 func parseExternalTrackers(displayPath string, src []byte) []ExternalTracker {
-	// Skip minified single-line web bundles
-	if len(src) >= trackerMinifiedProbeBytes && bytes.IndexByte(src[:trackerMinifiedProbeBytes], '\n') == -1 {
-		return nil
-	}
-
 	var out []ExternalTracker
 	seen := make(map[string]bool)
 	sc := newLargeScanner(src)
 	lineNum := 0
+	inCBlock := false
+	inHTMLComment := false
 
 	for sc.Scan() {
 		lineNum++
@@ -212,14 +256,9 @@ func parseExternalTrackers(displayPath string, src []byte) []ExternalTracker {
 		if len(line) > trackerMaxLineBytes {
 			continue
 		}
-		trimmed := strings.TrimSpace(line)
-		if trimmed == "" || strings.Contains(line, "lgpd-lint:ignore") {
-			continue
-		}
-		// Skip single-line comments (JS/TS, HTML, JSX) to avoid false positives from documentation notes
-		if strings.HasPrefix(trimmed, "//") || strings.HasPrefix(trimmed, "<!--") ||
-			strings.HasPrefix(trimmed, "{/*") || strings.HasPrefix(trimmed, "/*") ||
-			strings.HasPrefix(trimmed, "* ") {
+		ignored := strings.Contains(line, "lgpd-lint:ignore")
+		clean := stripWebComments(line, &inCBlock, &inHTMLComment)
+		if ignored || strings.TrimSpace(clean) == "" {
 			continue
 		}
 
@@ -227,7 +266,7 @@ func parseExternalTrackers(displayPath string, src []byte) []ExternalTracker {
 			if seen[rule.provider] {
 				continue
 			}
-			if rule.pattern.MatchString(line) {
+			if rule.pattern.MatchString(clean) {
 				seen[rule.provider] = true
 				out = append(out, ExternalTracker{
 					File:                  displayPath,
@@ -244,4 +283,82 @@ func parseExternalTrackers(displayPath string, src []byte) []ExternalTracker {
 		}
 	}
 	return out
+}
+
+// stripWebComments removes JS/TS (// and /* ... */), JSX ({/* ... */}), and HTML (<!-- ... -->)
+// comments while preserving quoted string literals (including "https://...").
+func stripWebComments(line string, inCBlock, inHTMLComment *bool) string {
+	var b strings.Builder
+	b.Grow(len(line))
+	inSingle, inDouble, inBacktick := false, false, false
+
+	for i := 0; i < len(line); i++ {
+		c := line[i]
+
+		if *inHTMLComment {
+			if c == '-' && i+2 < len(line) && line[i+1] == '-' && line[i+2] == '>' {
+				*inHTMLComment = false
+				i += 2
+			}
+			continue
+		}
+		if *inCBlock {
+			if c == '*' && i+1 < len(line) && line[i+1] == '/' {
+				*inCBlock = false
+				i++
+				if i+1 < len(line) && line[i+1] == '}' {
+					i++
+				}
+			}
+			continue
+		}
+
+		if c == '\\' && (inSingle || inDouble || inBacktick) {
+			b.WriteByte(c)
+			if i+1 < len(line) {
+				i++
+				b.WriteByte(line[i])
+			}
+			continue
+		}
+		if c == '\'' && !inDouble && !inBacktick {
+			inSingle = !inSingle
+			b.WriteByte(c)
+			continue
+		}
+		if c == '"' && !inSingle && !inBacktick {
+			inDouble = !inDouble
+			b.WriteByte(c)
+			continue
+		}
+		if c == '`' && !inSingle && !inDouble {
+			inBacktick = !inBacktick
+			b.WriteByte(c)
+			continue
+		}
+
+		if !inSingle && !inDouble && !inBacktick {
+			if c == '<' && i+3 < len(line) && line[i+1] == '!' && line[i+2] == '-' && line[i+3] == '-' {
+				*inHTMLComment = true
+				i += 3
+				continue
+			}
+			if c == '{' && i+2 < len(line) && line[i+1] == '/' && line[i+2] == '*' {
+				*inCBlock = true
+				i += 2
+				continue
+			}
+			if c == '/' && i+1 < len(line) && line[i+1] == '*' {
+				*inCBlock = true
+				i++
+				continue
+			}
+			if c == '/' && i+1 < len(line) && line[i+1] == '/' {
+				break
+			}
+		}
+
+		b.WriteByte(c)
+	}
+	return b.String()
 }

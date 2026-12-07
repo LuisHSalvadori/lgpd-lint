@@ -35,7 +35,7 @@ func runSeal(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 
 	inputPath := fs.Arg(0)
-	raw, err := os.ReadFile(inputPath)
+	raw, err := readRegularFile(inputPath, maxCLIFileBytes)
 	if err != nil {
 		fmt.Fprintf(stderr, "Erro ao ler %q: %v\n", inputPath, err)
 		return 2
@@ -88,7 +88,7 @@ func runUnseal(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 
 	inputPath := fs.Arg(0)
-	raw, err := os.ReadFile(inputPath)
+	raw, err := readRegularFile(inputPath, maxCLIFileBytes)
 	if err != nil {
 		fmt.Fprintf(stderr, "Erro ao ler %q: %v\n", inputPath, err)
 		return 2

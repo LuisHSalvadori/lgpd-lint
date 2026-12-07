@@ -105,8 +105,29 @@ var ignoredEmailRoleLocals = map[string]bool{
 	"naoresponder":  true,
 }
 
-// FindEmails returns personal email matches, skipping obvious example/noreply and
-// functional/institutional role addresses (e.g. contato@, dpo@, privacidade@).
+// Consumer freemail domains where role-like local parts (e.g. "oi" or "dev" on freemail)
+// typically belong to natural persons rather than corporate institutional mailboxes.
+var consumerEmailDomains = map[string]bool{
+	"gmail.com":      true,
+	"googlemail.com": true,
+	"hotmail.com":    true,
+	"outlook.com":    true,
+	"live.com":       true,
+	"yahoo.com":      true,
+	"yahoo.com.br":   true,
+	"icloud.com":     true,
+	"me.com":         true,
+	"uol.com.br":     true,
+	"bol.com.br":     true,
+	"terra.com.br":   true,
+	"ig.com.br":      true,
+	"globo.com":      true,
+	"proton.me":      true,
+	"protonmail.com": true,
+}
+
+// FindEmails returns personal email matches for static scanning (`LGPD004`),
+// skipping placeholder domains, noreply addresses, and corporate functional/DPO role mailboxes.
 func FindEmails(line string) []RawMatch {
 	var matches []RawMatch
 	locs := emailRegex.FindAllStringIndex(line, -1)
@@ -124,12 +145,31 @@ func FindEmails(line string) []RawMatch {
 	return matches
 }
 
-func isIgnoredEmail(email string) bool {
+// FindAllEmails returns all valid email matches for data redaction (`lgpd-lint mask`),
+// skipping only obvious placeholder domains so real customer/B2B emails in dumps are always masked.
+func FindAllEmails(line string) []RawMatch {
+	var matches []RawMatch
+	locs := emailRegex.FindAllStringIndex(line, -1)
+	for _, loc := range locs {
+		candidate := line[loc[0]:loc[1]]
+		if isPlaceholderEmailDomain(candidate) {
+			continue
+		}
+		matches = append(matches, RawMatch{
+			Start: loc[0],
+			End:   loc[1],
+			Value: candidate,
+		})
+	}
+	return matches
+}
+
+func isPlaceholderEmailDomain(email string) bool {
 	parts := strings.Split(strings.ToLower(email), "@")
 	if len(parts) != 2 {
 		return true
 	}
-	local, domain := parts[0], parts[1]
+	domain := parts[1]
 	if ignoredEmailDomains[domain] {
 		return true
 	}
@@ -138,16 +178,29 @@ func isIgnoredEmail(email string) bool {
 			return true
 		}
 	}
-	// Strip +subaddress (e.g. dpo+lgpd@empresa.com.br -> dpo)
-	baseLocal := local
-	if plus := strings.IndexByte(baseLocal, '+'); plus > 0 {
-		baseLocal = baseLocal[:plus]
-	}
-	if ignoredEmailRoleLocals[baseLocal] {
+	return false
+}
+
+func isIgnoredEmail(email string) bool {
+	if isPlaceholderEmailDomain(email) {
 		return true
 	}
-	if strings.HasPrefix(baseLocal, "noreply") || strings.HasPrefix(baseLocal, "no-reply") ||
-		strings.HasPrefix(baseLocal, "nao-responder") || strings.HasPrefix(baseLocal, "naoresponder") {
+	parts := strings.Split(strings.ToLower(email), "@")
+	local, domain := parts[0], parts[1]
+
+	if strings.HasPrefix(local, "noreply") || strings.HasPrefix(local, "no-reply") ||
+		strings.HasPrefix(local, "no_reply") || strings.HasPrefix(local, "donotreply") ||
+		strings.HasPrefix(local, "do-not-reply") || strings.HasPrefix(local, "do_not_reply") ||
+		strings.HasPrefix(local, "nao-responder") || strings.HasPrefix(local, "nao_responder") ||
+		strings.HasPrefix(local, "naoresponder") {
+		return true
+	}
+	// Do not suppress role-like local parts on consumer freemail domains or when +subaddress
+	// is present (e.g. freemail handles or "dpo+name" tags may identify a natural person).
+	if consumerEmailDomains[domain] {
+		return false
+	}
+	if ignoredEmailRoleLocals[local] {
 		return true
 	}
 	return false
