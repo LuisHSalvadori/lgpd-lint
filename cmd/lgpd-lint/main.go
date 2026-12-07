@@ -11,7 +11,7 @@ import (
 	"github.com/LuisHSalvadori/lgpd-lint/internal/detector"
 )
 
-const version = "1.2.0"
+const version = "1.2.1"
 
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
