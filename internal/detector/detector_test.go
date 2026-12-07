@@ -76,6 +76,15 @@ func TestFindEmails(t *testing.T) {
 	if got := FindEmails("docs: user@example.com e noreply@empresa.com.br"); len(got) != 0 {
 		t.Fatalf("expected placeholder/noreply emails to be ignored, got %d", len(got))
 	}
+	// Functional/institutional & DPO mailboxes (Art. 5º I / Art. 41 § 1º) must be ignored
+	roleLine := "contato@site.com.br dpo@empresa.com.br privacidade@org.br dpo+lgpd@org.br suporte@app.io security@domain.dev sac@loja.com.br"
+	if got := FindEmails(roleLine); len(got) != 0 {
+		t.Fatalf("expected institutional/DPO role emails to be ignored, got %+v", got)
+	}
+	// Personal emails containing a role word as part of a person's name must STILL be detected
+	if got := FindEmails("contato.joao@empresa.com.br"); len(got) != 1 {
+		t.Fatalf("expected personal email contato.joao@empresa.com.br to be detected, got %d", len(got))
+	}
 }
 
 func TestFindBRPhones(t *testing.T) {

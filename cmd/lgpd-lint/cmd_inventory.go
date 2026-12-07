@@ -68,8 +68,8 @@ func runInventory(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stderr, "Erro ao salvar inventário %q: %v\n", *outFile, err)
 			return 2
 		}
-		fmt.Fprintf(stdout, "OK: inventário ROPA gerado (%d entidade(s), %d campo(s) mapeado(s)) -> %s\n",
-			rep.Summary.EntitiesCount, rep.Summary.FieldsCount, *outFile)
+		fmt.Fprintf(stdout, "OK: inventário ROPA gerado (%d entidade(s), %d campo(s), %d operador(es)/tracker(s)) -> %s\n",
+			rep.Summary.EntitiesCount, rep.Summary.FieldsCount, rep.Summary.TrackersCount, *outFile)
 		return 0
 	}
 

@@ -22,7 +22,91 @@ var ignoredEmailDomains = map[string]bool{
 	"users.noreply.github.com": true,
 }
 
-// FindEmails returns personal email matches, skipping obvious example/noreply addresses.
+// Institutional / functional role mailboxes that do NOT identify a natural person
+// (LGPD Art. 5º, I) or are legally required public channels such as DPO (LGPD Art. 41, § 1º).
+var ignoredEmailRoleLocals = map[string]bool{
+	// DPO / Privacy / Legal / Security (Art. 41 § 1º)
+	"dpo":         true,
+	"encarregado": true,
+	"privacidade": true,
+	"privacy":     true,
+	"lgpd":        true,
+	"gdpr":        true,
+	"juridico":    true,
+	"legal":       true,
+	"compliance":  true,
+	"security":    true,
+	"seguranca":   true,
+	"infosec":     true,
+	"abuse":       true,
+	"cert":        true,
+
+	// Institutional contact & support
+	"contato":      true,
+	"contact":      true,
+	"atendimento":  true,
+	"suporte":      true,
+	"support":      true,
+	"help":         true,
+	"helpdesk":     true,
+	"sac":          true,
+	"ouvidoria":    true,
+	"faleconosco":  true,
+	"fale-conosco": true,
+	"info":         true,
+	"hello":        true,
+	"ola":          true,
+	"oi":           true,
+
+	// Commercial, financial, HR, admin & system mailboxes
+	"comercial":     true,
+	"vendas":        true,
+	"sales":         true,
+	"marketing":     true,
+	"imprensa":      true,
+	"press":         true,
+	"midia":         true,
+	"financeiro":    true,
+	"billing":       true,
+	"cobranca":      true,
+	"fiscal":        true,
+	"rh":            true,
+	"hr":            true,
+	"jobs":          true,
+	"vagas":         true,
+	"carreiras":     true,
+	"careers":       true,
+	"admin":         true,
+	"administrator": true,
+	"webmaster":     true,
+	"postmaster":    true,
+	"hostmaster":    true,
+	"root":          true,
+	"dev":           true,
+	"devs":          true,
+	"ops":           true,
+	"devops":        true,
+	"team":          true,
+	"equipe":        true,
+	"newsletter":    true,
+	"notificacoes":  true,
+	"notifications": true,
+	"alerts":        true,
+	"alertas":       true,
+	"sistema":       true,
+	"system":        true,
+	"bot":           true,
+	"ci":            true,
+	"noreply":       true,
+	"no-reply":      true,
+	"donotreply":    true,
+	"do-not-reply":  true,
+	"nao-responder": true,
+	"naoresponder":  true,
+}
+
+// FindEmails returns personal email matches, skipping obvious example/noreply and
+// functional/institutional role addresses (e.g. contato@, dpo@, privacidade@).
 func FindEmails(line string) []RawMatch {
 	var matches []RawMatch
 	locs := emailRegex.FindAllStringIndex(line, -1)
@@ -54,7 +138,16 @@ func isIgnoredEmail(email string) bool {
 			return true
 		}
 	}
-	if strings.HasPrefix(local, "noreply") || strings.HasPrefix(local, "no-reply") {
+	// Strip +subaddress (e.g. dpo+lgpd@empresa.com.br -> dpo)
+	baseLocal := local
+	if plus := strings.IndexByte(baseLocal, '+'); plus > 0 {
+		baseLocal = baseLocal[:plus]
+	}
+	if ignoredEmailRoleLocals[baseLocal] {
+		return true
+	}
+	if strings.HasPrefix(baseLocal, "noreply") || strings.HasPrefix(baseLocal, "no-reply") ||
+		strings.HasPrefix(baseLocal, "nao-responder") || strings.HasPrefix(baseLocal, "naoresponder") {
 		return true
 	}
 	return false

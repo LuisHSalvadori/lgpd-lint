@@ -14,11 +14,11 @@ func FormatMarkdown(w io.Writer, rep Report) error {
 	var b strings.Builder
 
 	b.WriteString("# Inventário de Dados Pessoais — ROPA (Art. 37 LGPD) & Triagem RIPD (Art. 38)\n\n")
-	fmt.Fprintf(&b, "> **Gerado por:** `lgpd-lint inventory` (100%% offline) | **Escopo:** `%s` | **Arquivos analisados:** %d | **Entidades mapeadas:** %d\n\n",
-		escapeMD(rep.Root), rep.Summary.FilesAnalyzed, rep.Summary.EntitiesCount)
+	fmt.Fprintf(&b, "> **Gerado por:** `lgpd-lint inventory` (100%% offline) | **Escopo:** `%s` | **Arquivos analisados:** %d | **Entidades mapeadas:** %d | **Operadores/Trackers:** %d\n\n",
+		escapeMD(rep.Root), rep.Summary.FilesAnalyzed, rep.Summary.EntitiesCount, rep.Summary.TrackersCount)
 
-	if len(rep.Fields) == 0 {
-		b.WriteString("Nenhum campo de dado pessoal identificado nos schemas/modelos analisados.\n")
+	if len(rep.Fields) == 0 && len(rep.Trackers) == 0 {
+		b.WriteString("Nenhum campo de dado pessoal ou operador/tracker externo identificado nos arquivos analisados.\n")
 		_, err := io.WriteString(w, b.String())
 		return err
 	}
@@ -33,6 +33,8 @@ func FormatMarkdown(w io.Writer, rep Report) error {
 	fmt.Fprintf(&b, "| **Dados Financeiros / Autenticação** | %d | Res. CD/ANPD nº 15/2024 (RCIS) |\n", rep.Summary.FinancialCount)
 	fmt.Fprintf(&b, "| **Risco RCIS — Crítico / Alto** | %d / %d | Critério de gravidade para notificação ANPD (3 dias úteis) |\n",
 		rep.Summary.CriticalCount, rep.Summary.HighCount)
+	fmt.Fprintf(&b, "| **Operadores / Trackers Externos** | %d (%d transf. int.) | LGPD Art. 6º, VI, Art. 33 e Res. CD/ANPD nº 19/2024 |\n",
+		rep.Summary.TrackersCount, rep.Summary.InternationalTransferCount)
 
 	ripdLabel := "NÃO (apenas dados comuns/baixo risco)"
 	if rep.Summary.RIPDRecommended {
@@ -40,52 +42,68 @@ func FormatMarkdown(w io.Writer, rep Report) error {
 	}
 	fmt.Fprintf(&b, "| **Recomendação de RIPD (Art. 38)** | %s | Presença de dados sensíveis (Art. 5º, II) e/ou menor (Art. 14) |\n\n", ripdLabel)
 
-	// Consolidated Entity View
-	b.WriteString("### Visão Consolidada por Entidade\n\n")
-	b.WriteString("| Entidade / Tabela | Origem | Campos | Maior Risco RCIS | Gatilho RIPD (Art. 38) |\n")
-	b.WriteString("| :--- | :--- | :---: | :---: | :--- |\n")
-	for _, e := range rep.Entities {
-		ripd := "Não"
-		if e.RequiresRIPD {
-			ripd = "Sim — " + escapeMD(e.RIPDReason)
-		}
-		fmt.Fprintf(&b, "| `%s` | `%s` (%s) | %d | **%s** | %s |\n",
-			escapeMD(e.Entity), escapeMD(e.File), e.Source, e.FieldCount, strings.ToUpper(string(e.HighestRisk)), ripd)
-	}
-
-	// 2. Detailed Mapping per Entity
-	b.WriteString("\n---\n\n## 2. Mapeamento Detalhado por Entidade\n")
-	grouped := make(map[string][]FieldMapping)
-	for _, f := range rep.Fields {
-		key := f.File + "::" + f.Entity
-		grouped[key] = append(grouped[key], f)
-	}
-
-	for _, e := range rep.Entities {
-		key := e.File + "::" + e.Entity
-		badge := ""
-		if e.RequiresRIPD {
-			badge = " — ⚠️ Requer RIPD (Art. 38)"
-		}
-		fmt.Fprintf(&b, "\n### Entidade: `%s` (`%s`, %s)%s\n\n", escapeMD(e.Entity), escapeMD(e.File), e.Source, badge)
-		b.WriteString("| Arquivo:Linha | Campo | Categoria | Base / Artigo LGPD | Risco RCIS | Ação Recomendada |\n")
-		b.WriteString("| :--- | :--- | :--- | :--- | :---: | :--- |\n")
-		for _, f := range grouped[key] {
-			cat := string(f.Category)
-			if f.SubCategory != "" {
-				cat += " (" + f.SubCategory + ")"
+	if len(rep.Entities) > 0 {
+		// Consolidated Entity View
+		b.WriteString("### Visão Consolidada por Entidade\n\n")
+		b.WriteString("| Entidade / Tabela | Origem | Campos | Maior Risco RCIS | Gatilho RIPD (Art. 38) |\n")
+		b.WriteString("| :--- | :--- | :---: | :---: | :--- |\n")
+		for _, e := range rep.Entities {
+			ripd := "Não"
+			if e.RequiresRIPD {
+				ripd = "Sim — " + escapeMD(e.RIPDReason)
 			}
-			fieldDisp := fmt.Sprintf("`%s`", escapeMD(f.Field))
-			if f.FieldType != "" {
-				fieldDisp += fmt.Sprintf(" (`%s`)", escapeMD(f.FieldType))
+			fmt.Fprintf(&b, "| `%s` | `%s` (%s) | %d | **%s** | %s |\n",
+				escapeMD(e.Entity), escapeMD(e.File), e.Source, e.FieldCount, strings.ToUpper(string(e.HighestRisk)), ripd)
+		}
+
+		// 2. Detailed Mapping per Entity
+		b.WriteString("\n---\n\n## 2. Mapeamento Detalhado por Entidade\n")
+		grouped := make(map[string][]FieldMapping)
+		for _, f := range rep.Fields {
+			key := f.File + "::" + f.Entity
+			grouped[key] = append(grouped[key], f)
+		}
+
+		for _, e := range rep.Entities {
+			key := e.File + "::" + e.Entity
+			badge := ""
+			if e.RequiresRIPD {
+				badge = " — ⚠️ Requer RIPD (Art. 38)"
 			}
-			fmt.Fprintf(&b, "| `%s:%d` | %s | %s | %s | %s | %s |\n",
-				escapeMD(f.File), f.Line, fieldDisp, escapeMD(cat), escapeMD(f.Article), strings.ToUpper(string(f.Risk)), escapeMD(f.Action))
+			fmt.Fprintf(&b, "\n### Entidade: `%s` (`%s`, %s)%s\n\n", escapeMD(e.Entity), escapeMD(e.File), e.Source, badge)
+			b.WriteString("| Arquivo:Linha | Campo | Categoria | Base / Artigo LGPD | Risco RCIS | Ação Recomendada |\n")
+			b.WriteString("| :--- | :--- | :--- | :--- | :---: | :--- |\n")
+			for _, f := range grouped[key] {
+				cat := string(f.Category)
+				if f.SubCategory != "" {
+					cat += " (" + f.SubCategory + ")"
+				}
+				fieldDisp := fmt.Sprintf("`%s`", escapeMD(f.Field))
+				if f.FieldType != "" {
+					fieldDisp += fmt.Sprintf(" (`%s`)", escapeMD(f.FieldType))
+				}
+				fmt.Fprintf(&b, "| `%s:%d` | %s | %s | %s | %s | %s |\n",
+					escapeMD(f.File), f.Line, fieldDisp, escapeMD(cat), escapeMD(f.Article), strings.ToUpper(string(f.Risk)), escapeMD(f.Action))
+			}
 		}
 	}
 
-	// 3. DPO Administrative Checklist
-	b.WriteString("\n---\n\n## 3. Checklist DPO — Complementação Administrativa do ROPA (Art. 37 LGPD)\n\n")
+	if len(rep.Trackers) > 0 {
+		b.WriteString("\n---\n\n## 3. Operadores Externos, Cookies e Transferência Internacional (Art. 33 LGPD)\n\n")
+		b.WriteString("| Arquivo:Linha | Operador / Tracker | Categoria | Transf. Internacional | Risco | Ação Recomendada |\n")
+		b.WriteString("| :--- | :--- | :--- | :---: | :---: | :--- |\n")
+		for _, tr := range rep.Trackers {
+			intl := "Não"
+			if tr.InternationalTransfer {
+				intl = "Sim (Art. 33)"
+			}
+			fmt.Fprintf(&b, "| `%s:%d` | **%s** | %s | %s | %s | %s |\n",
+				escapeMD(tr.File), tr.Line, escapeMD(tr.Provider), escapeMD(tr.Category), intl, strings.ToUpper(string(tr.Risk)), escapeMD(tr.Action))
+		}
+	}
+
+	// DPO Administrative Checklist
+	b.WriteString("\n---\n\n## 4. Checklist DPO — Complementação Administrativa do ROPA (Art. 37 LGPD)\n\n")
 	b.WriteString("O código-fonte revela **quais dados** existem e **onde** estão armazenados. Para concluir o ROPA oficial, o DPO deve complementar para cada entidade acima:\n\n")
 	b.WriteString("- [ ] **Finalidade e Hipótese Legal** (Art. 7º ou Art. 11 — ex.: execução de contrato, tutela da saúde, obrigação legal)\n")
 	b.WriteString("- [ ] **Prazo de Retenção e Descarte** (Art. 15 e Art. 16)\n")
@@ -103,6 +121,9 @@ func FormatJSON(w io.Writer, rep Report) error {
 	}
 	if rep.Fields == nil {
 		rep.Fields = []FieldMapping{}
+	}
+	if rep.Trackers == nil {
+		rep.Trackers = []ExternalTracker{}
 	}
 	enc := json.NewEncoder(w)
 	enc.SetIndent("", "  ")
@@ -136,6 +157,28 @@ func FormatCSV(w io.Writer, rep Report) error {
 			safeCSVCell(string(f.Risk)),
 			ripd,
 			safeCSVCell(f.Action),
+		}
+		if err := cw.Write(row); err != nil {
+			return err
+		}
+	}
+	for _, tr := range rep.Trackers {
+		transferLabel := "Local"
+		if tr.InternationalTransfer {
+			transferLabel = "Transferencia Internacional"
+		}
+		row := []string{
+			safeCSVCell(tr.File),
+			strconv.Itoa(tr.Line),
+			"Frontend/Tracker",
+			safeCSVCell(tr.Provider),
+			safeCSVCell(tr.Category),
+			transferLabel,
+			"Operador Externo / Tracker",
+			safeCSVCell(tr.Article),
+			safeCSVCell(string(tr.Risk)),
+			"nao",
+			safeCSVCell(tr.Action),
 		}
 		if err := cw.Write(row); err != nil {
 			return err

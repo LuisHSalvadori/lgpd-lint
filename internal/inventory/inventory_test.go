@@ -220,3 +220,71 @@ export type Login = { email: string; password: string };
 		t.Error("Django BooleanField email_opt_in must NOT be mapped")
 	}
 }
+
+func TestInventoryFrontendTrackersAndArt33(t *testing.T) {
+	dir := t.TempDir()
+
+	layout := `
+import Script from "next/script";
+export default function RootLayout() {
+  return (
+    <>
+      <Script src="https://www.googletagmanager.com/gtag/js?id=G-ABC1234567" />
+      <Script src="https://static.cloudflareinsights.com/beacon.min.js" />
+      {/* comment: fbq('init', '123') */}
+    </>
+  );
+}
+`
+	analytics := `
+export function trackPage() {
+  window.gtag("event", "page_view");
+  window.gtag("config", "G-ABC1234567");
+  window.fbq("track", "PageView");
+  window.hj("event", "ignored"); // lgpd-lint:ignore
+}
+`
+	if err := os.WriteFile(filepath.Join(dir, "layout.tsx"), []byte(layout), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "analytics.ts"), []byte(analytics), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	rep, err := Scan(dir, Options{MinRisk: RiskLow})
+	if err != nil {
+		t.Fatalf("Scan failed: %v", err)
+	}
+
+	if rep.Summary.TrackersCount != 4 {
+		t.Fatalf("expected 4 tracker entries (GA4 in layout, Cloudflare in layout, GA4 deduped in analytics, Meta Pixel in analytics), got %d: %+v",
+			rep.Summary.TrackersCount, rep.Trackers)
+	}
+	if rep.Summary.InternationalTransferCount != 4 {
+		t.Fatalf("expected 4 international transfers, got %d", rep.Summary.InternationalTransferCount)
+	}
+
+	var md bytes.Buffer
+	if err := FormatMarkdown(&md, rep); err != nil {
+		t.Fatalf("FormatMarkdown failed: %v", err)
+	}
+	mdStr := md.String()
+	for _, want := range []string{
+		"Operadores Externos, Cookies e Transferência Internacional (Art. 33 LGPD)",
+		"Google Analytics (GA4 / gtag)",
+		"Cloudflare Web Analytics",
+		"Meta / Facebook Pixel",
+	} {
+		if !strings.Contains(mdStr, want) {
+			t.Errorf("markdown report missing %q", want)
+		}
+	}
+
+	var csvBuf bytes.Buffer
+	if err := FormatCSV(&csvBuf, rep); err != nil {
+		t.Fatalf("FormatCSV failed: %v", err)
+	}
+	if !strings.Contains(csvBuf.String(), "Frontend/Tracker") {
+		t.Errorf("CSV output missing Frontend/Tracker rows: %s", csvBuf.String())
+	}
+}

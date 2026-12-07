@@ -22,14 +22,15 @@ import (
 const maxInventoryFileSize = 2 * 1024 * 1024 // 2 MB
 
 // Scan traverses root (file or directory) and builds a DPO/ROPA personal-data inventory
-// from SQL DDL, Prisma schemas, Go structs, TypeScript models, and Python models.
+// from SQL DDL, Prisma schemas, Go structs, TypeScript/Python models, and frontend external trackers (Art. 33).
 func Scan(root string, opts Options) (Report, error) {
 	rep := Report{
-		SchemaVersion: "1.0",
+		SchemaVersion: "1.1",
 		GeneratedAt:   time.Now().UTC().Format(time.RFC3339),
 		Root:          filepath.ToSlash(filepath.Clean(root)),
 		Entities:      []EntitySummary{},
 		Fields:        []FieldMapping{},
+		Trackers:      []ExternalTracker{},
 	}
 
 	info, err := os.Lstat(root)
@@ -45,8 +46,14 @@ func Scan(root string, opts Options) (Report, error) {
 		if size == 0 || size > maxInventoryFileSize {
 			return
 		}
+		lowerName := strings.ToLower(filepath.Base(displayPath))
+		if strings.HasSuffix(lowerName, ".min.js") || strings.HasSuffix(lowerName, ".min.css") {
+			return
+		}
 		ext := strings.ToLower(filepath.Ext(displayPath))
-		if !isSupportedExt(ext, displayPath) {
+		modelSupported := isModelExt(ext, displayPath)
+		trackerSupported := isTrackerExt(ext, displayPath)
+		if !modelSupported && !trackerSupported {
 			return
 		}
 		if !opts.IncludeTests && isTestFile(displayPath) {
@@ -58,49 +65,60 @@ func Scan(root string, opts Options) (Report, error) {
 		}
 		rep.Summary.FilesAnalyzed++
 
-		var parsed []rawField
-		switch ext {
-		case ".go":
-			parsed = parseGoStructs(absPath, raw)
-		case ".sql":
-			parsed = parseSQLDDL(raw)
-		case ".prisma":
-			parsed = parsePrisma(raw)
-		case ".ts", ".tsx":
-			parsed = parseTypeScript(raw)
-		case ".py":
-			parsed = parsePython(raw)
+		if modelSupported {
+			var parsed []rawField
+			switch ext {
+			case ".go":
+				parsed = parseGoStructs(absPath, raw)
+			case ".sql":
+				parsed = parseSQLDDL(raw)
+			case ".prisma":
+				parsed = parsePrisma(raw)
+			case ".ts", ".tsx":
+				parsed = parseTypeScript(raw)
+			case ".py":
+				parsed = parsePython(raw)
+			}
+
+			for _, pf := range parsed {
+				cls, matched := ClassifyField(pf.field, pf.fieldType)
+				displayName := pf.field
+				if !matched && pf.altField != "" {
+					cls, matched = ClassifyField(pf.altField, pf.fieldType)
+					if matched {
+						displayName = pf.altField
+					}
+				}
+				if !matched {
+					continue
+				}
+				if RiskRank(cls.risk) < minRank {
+					continue
+				}
+				rep.Fields = append(rep.Fields, FieldMapping{
+					File:         displayPath,
+					Line:         pf.line,
+					Source:       pf.source,
+					Entity:       pf.entity,
+					Field:        displayName,
+					FieldType:    pf.fieldType,
+					Category:     cls.category,
+					SubCategory:  cls.subCategory,
+					Article:      cls.article,
+					Risk:         cls.risk,
+					RequiresRIPD: cls.requiresRIPD,
+					Action:       cls.action,
+				})
+			}
 		}
 
-		for _, pf := range parsed {
-			cls, matched := ClassifyField(pf.field, pf.fieldType)
-			displayName := pf.field
-			if !matched && pf.altField != "" {
-				cls, matched = ClassifyField(pf.altField, pf.fieldType)
-				if matched {
-					displayName = pf.altField
+		if trackerSupported {
+			for _, tr := range parseExternalTrackers(displayPath, raw) {
+				if RiskRank(tr.Risk) < minRank {
+					continue
 				}
+				rep.Trackers = append(rep.Trackers, tr)
 			}
-			if !matched {
-				continue
-			}
-			if RiskRank(cls.risk) < minRank {
-				continue
-			}
-			rep.Fields = append(rep.Fields, FieldMapping{
-				File:         displayPath,
-				Line:         pf.line,
-				Source:       pf.source,
-				Entity:       pf.entity,
-				Field:        displayName,
-				FieldType:    pf.fieldType,
-				Category:     cls.category,
-				SubCategory:  cls.subCategory,
-				Article:      cls.article,
-				Risk:         cls.risk,
-				RequiresRIPD: cls.requiresRIPD,
-				Action:       cls.action,
-			})
 		}
 	}
 
@@ -161,12 +179,24 @@ type rawField struct {
 	line      int
 }
 
-func isSupportedExt(ext, path string) bool {
+func isModelExt(ext, path string) bool {
 	if strings.HasSuffix(strings.ToLower(path), ".d.ts") {
 		return false
 	}
 	switch ext {
 	case ".go", ".sql", ".prisma", ".ts", ".tsx", ".py":
+		return true
+	default:
+		return false
+	}
+}
+
+func isTrackerExt(ext, path string) bool {
+	if strings.HasSuffix(strings.ToLower(path), ".d.ts") {
+		return false
+	}
+	switch ext {
+	case ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".html", ".htm", ".vue", ".svelte", ".astro":
 		return true
 	default:
 		return false
@@ -180,6 +210,10 @@ func isTestFile(p string) bool {
 		strings.HasSuffix(lower, ".test.ts") ||
 		strings.HasSuffix(lower, ".spec.tsx") ||
 		strings.HasSuffix(lower, ".test.tsx") ||
+		strings.HasSuffix(lower, ".spec.js") ||
+		strings.HasSuffix(lower, ".test.js") ||
+		strings.HasSuffix(lower, ".spec.jsx") ||
+		strings.HasSuffix(lower, ".test.jsx") ||
 		strings.HasPrefix(lower, "test_") && strings.HasSuffix(lower, ".py") ||
 		strings.HasSuffix(lower, "_test.py")
 }
@@ -938,4 +972,20 @@ func finalizeReport(rep *Report) {
 		rep.Entities = append(rep.Entities, e)
 	}
 	rep.Summary.EntitiesCount = len(rep.Entities)
+
+	sort.Slice(rep.Trackers, func(i, j int) bool {
+		if rep.Trackers[i].File != rep.Trackers[j].File {
+			return rep.Trackers[i].File < rep.Trackers[j].File
+		}
+		if rep.Trackers[i].Line != rep.Trackers[j].Line {
+			return rep.Trackers[i].Line < rep.Trackers[j].Line
+		}
+		return rep.Trackers[i].Provider < rep.Trackers[j].Provider
+	})
+	rep.Summary.TrackersCount = len(rep.Trackers)
+	for _, tr := range rep.Trackers {
+		if tr.InternationalTransfer {
+			rep.Summary.InternationalTransferCount++
+		}
+	}
 }

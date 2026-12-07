@@ -84,31 +84,48 @@ type EntitySummary struct {
 	RIPDReason   string   `json:"ripd_reason,omitempty"`
 }
 
+// ExternalTracker represents a third-party analytics, ads, session replay, telemetry, or CRM
+// operator detected in web/frontend source code (LGPD Art. 6º VI, Art. 7º I, Art. 33 / Res. CD/ANPD nº 19/2024).
+type ExternalTracker struct {
+	File                  string   `json:"file"`
+	Line                  int      `json:"line"`
+	Provider              string   `json:"provider"`
+	Category              string   `json:"category"`
+	InternationalTransfer bool     `json:"international_transfer"`
+	DataCollected         string   `json:"data_collected"`
+	Article               string   `json:"article"`
+	Risk                  RCISRisk `json:"rcis_risk"`
+	Action                string   `json:"recommended_action"`
+}
+
 // Summary holds executive-level counts for the ROPA/RIPD report.
 type Summary struct {
-	FilesAnalyzed   int  `json:"files_analyzed"`
-	EntitiesCount   int  `json:"entities_count"`
-	FieldsCount     int  `json:"fields_count"`
-	CommonCount     int  `json:"common_count"`
-	SensitiveCount  int  `json:"sensitive_count"`
-	MinorCount      int  `json:"minor_count"`
-	FinancialCount  int  `json:"financial_count"`
-	CriticalCount   int  `json:"critical_count"`
-	HighCount       int  `json:"high_count"`
-	MediumCount     int  `json:"medium_count"`
-	LowCount        int  `json:"low_count"`
-	RIPDEntities    int  `json:"ripd_entities"`
-	RIPDRecommended bool `json:"ripd_recommended"`
+	FilesAnalyzed              int  `json:"files_analyzed"`
+	EntitiesCount              int  `json:"entities_count"`
+	FieldsCount                int  `json:"fields_count"`
+	CommonCount                int  `json:"common_count"`
+	SensitiveCount             int  `json:"sensitive_count"`
+	MinorCount                 int  `json:"minor_count"`
+	FinancialCount             int  `json:"financial_count"`
+	CriticalCount              int  `json:"critical_count"`
+	HighCount                  int  `json:"high_count"`
+	MediumCount                int  `json:"medium_count"`
+	LowCount                   int  `json:"low_count"`
+	RIPDEntities               int  `json:"ripd_entities"`
+	RIPDRecommended            bool `json:"ripd_recommended"`
+	TrackersCount              int  `json:"trackers_count"`
+	InternationalTransferCount int  `json:"international_transfer_count"`
 }
 
 // Report is the top-level output of `lgpd-lint inventory`.
 type Report struct {
-	SchemaVersion string          `json:"schema_version"`
-	GeneratedAt   string          `json:"generated_at"`
-	Root          string          `json:"root"`
-	Summary       Summary         `json:"summary"`
-	Entities      []EntitySummary `json:"entities"`
-	Fields        []FieldMapping  `json:"fields"`
+	SchemaVersion string            `json:"schema_version"`
+	GeneratedAt   string            `json:"generated_at"`
+	Root          string            `json:"root"`
+	Summary       Summary           `json:"summary"`
+	Entities      []EntitySummary   `json:"entities"`
+	Fields        []FieldMapping    `json:"fields"`
+	Trackers      []ExternalTracker `json:"trackers"`
 }
 
 // Options configures `Scan`.

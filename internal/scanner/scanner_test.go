@@ -145,3 +145,46 @@ func TestScanDetectsPFXAndSkipsLockfiles(t *testing.T) {
 		t.Fatalf("expected only 1 LGPD015 finding for .pfx, got: %+v", res.Findings)
 	}
 }
+
+func TestScanSkipsModernBuildDirsAndMinifiedWebBundles(t *testing.T) {
+	dir := t.TempDir()
+
+	// Next.js static export out/ and .vercel/ must be skipped by default
+	for _, buildDir := range []string{"out", ".vercel", ".wrangler", ".svelte-kit"} {
+		p := filepath.Join(dir, buildDir)
+		if err := os.MkdirAll(p, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(p, "index.html"), []byte("529.982.247-25"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Minified JS bundle WITHOUT ".min.js" suffix (> 4 KB single line) must be skipped
+	bigChunk := make([]byte, 5000)
+	for i := range bigChunk {
+		bigChunk[i] = 'a'
+	}
+	copy(bigChunk[4500:], "529.982.247-25")
+	if err := os.WriteFile(filepath.Join(dir, "chunk-abc123.js"), bigChunk, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Single-line JSON data dump (> 4 KB) must STILL be scanned (never skipped as web bundle)
+	bigJSON := make([]byte, 5000)
+	for i := range bigJSON {
+		bigJSON[i] = ' '
+	}
+	copy(bigJSON[0:], `{"cpf":"529.982.247-25"}`)
+	if err := os.WriteFile(filepath.Join(dir, "dump.json"), bigJSON, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := ScanPath(dir, detector.DefaultOptions())
+	if err != nil {
+		t.Fatalf("ScanPath failed: %v", err)
+	}
+	if len(res.Findings) != 1 || res.Findings[0].File != "dump.json" {
+		t.Fatalf("expected only dump.json finding, got: %+v", res.Findings)
+	}
+}

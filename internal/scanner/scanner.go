@@ -20,21 +20,53 @@ const maxFileSizeBytes = 10 * 1024 * 1024 // 10 MB
 
 // DefaultIgnoredDirs are directories skipped automatically during scanning.
 var DefaultIgnoredDirs = map[string]bool{
-	".git":         true,
-	".hg":          true,
-	".svn":         true,
-	"node_modules": true,
-	"vendor":       true,
-	"dist":         true,
-	"build":        true,
-	"target":       true,
-	".next":        true,
-	".nuxt":        true,
-	"__pycache__":  true,
-	".venv":        true,
-	"venv":         true,
-	".idea":        true,
-	".vscode":      true,
+	".git":          true,
+	".hg":           true,
+	".svn":          true,
+	"node_modules":  true,
+	"vendor":        true,
+	"dist":          true,
+	"build":         true,
+	"out":           true,
+	"target":        true,
+	".next":         true,
+	".nuxt":         true,
+	".output":       true,
+	".vercel":       true,
+	".wrangler":     true,
+	".svelte-kit":   true,
+	".astro":        true,
+	".turbo":        true,
+	".cache":        true,
+	".parcel-cache": true,
+	"coverage":      true,
+	"__pycache__":   true,
+	".pytest_cache": true,
+	".mypy_cache":   true,
+	".ruff_cache":   true,
+	".venv":         true,
+	"venv":          true,
+	".idea":         true,
+	".vscode":       true,
+}
+
+const (
+	// minifiedHeaderProbeBytes is the sample size inspected for single-line minified web bundles.
+	minifiedHeaderProbeBytes = 4096
+	// minifiedLineMaxBytes skips individual mega-lines in web bundles (.js/.css/.html/.svg)
+	// such as Next.js/Webpack chunks that follow a short license header.
+	minifiedLineMaxBytes = 16384
+)
+
+// isMinifiableWebExt returns true for frontend bundle extensions where huge single-line
+// content indicates generated/minified output (never applies to .json/.csv/.sql/.env).
+func isMinifiableWebExt(ext string) bool {
+	switch ext {
+	case ".js", ".mjs", ".cjs", ".css", ".html", ".htm", ".svg":
+		return true
+	default:
+		return false
+	}
 }
 
 // DefaultIgnoredFiles are dependency lockfiles (lowercase) skipped to avoid hash/noise false positives.
@@ -294,12 +326,23 @@ func scanFile(absPath, displayPath string, opts detector.Options) ([]detector.Fi
 		return nil, false, nil
 	}
 
-	header := make([]byte, 512)
+	ext := strings.ToLower(filepath.Ext(absPath))
+	webBundleExt := isMinifiableWebExt(ext)
+
+	header := make([]byte, minifiedHeaderProbeBytes)
 	n, err := f.Read(header)
 	if err != nil && err != io.EOF {
 		return nil, false, err
 	}
-	if bytes.IndexByte(header[:n], 0) != -1 {
+	nullCheckLen := n
+	if nullCheckLen > 512 {
+		nullCheckLen = 512
+	}
+	if bytes.IndexByte(header[:nullCheckLen], 0) != -1 {
+		return nil, false, nil
+	}
+	// Skip minified JS/CSS/HTML/SVG bundles without a ".min." suffix (e.g. Next.js/Vite chunks)
+	if webBundleExt && n == minifiedHeaderProbeBytes && bytes.IndexByte(header[:n], '\n') == -1 {
 		return nil, false, nil
 	}
 
@@ -317,6 +360,9 @@ func scanFile(absPath, displayPath string, opts detector.Options) ([]detector.Fi
 	for sc.Scan() {
 		lineNum++
 		text := sc.Text()
+		if webBundleExt && len(text) > minifiedLineMaxBytes {
+			continue
+		}
 		lineFindings := detector.ScanLineWithTrackers(displayPath, lineNum, text, opts, &logTracker, &sinkTracker)
 		if len(lineFindings) > 0 {
 			ctxHash := hashContext(text)

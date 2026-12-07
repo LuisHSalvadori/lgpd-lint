@@ -24,7 +24,7 @@ Recursively scans repositories (skipping `.git`, `node_modules`, binaries, and `
 | `LGPD001` | `HIGH` | Valid Brazilian **CPF** (modulo-11 check digits) |
 | `LGPD002` | `MEDIUM` | Valid Brazilian **CNPJ** — numeric & **2026 alphanumeric** (IN RFB nº 2.229/2024) |
 | `LGPD003` | `CRITICAL` | Valid **credit or debit card** number (IIN/BIN + Luhn checksum) |
-| `LGPD004` | `LOW` | Exposed personal **e-mail** (skips `example.com` and `noreply`) |
+| `LGPD004` | `LOW` | Exposed personal **e-mail** (skips `example.com`, `noreply`, and institutional/DPO role mailboxes such as `contato@`, `dpo@`, `privacidade@` per Art. 5º I & Art. 41 § 1º) |
 | `LGPD005` | `LOW` | Exposed **Brazilian phone number** (valid DDD) |
 | `LGPD006` | `HIGH` | **Sensitive data logging** (single-line & multi-line `console.log`, `print`, `fmt.Print`, `logger.*`, etc.) |
 | `LGPD007` | `HIGH` | Valid Brazilian **CNH** (SENATRAN check digits in driver-license context) |
@@ -66,8 +66,8 @@ lgpd-lint scan . --format sarif --out lgpd.sarif --fail-on high
 
 ---
 
-### 2. `inventory` — DPO / ROPA (Art. 37) & RIPD Triage (Art. 38) Data Mapper
-Parses **SQL DDL (`CREATE TABLE`)**, **Prisma**, **Go structs (AST)**, **TypeScript interfaces/classes**, and **Python models (Django/SQLAlchemy/Pydantic)** 100% offline to build a ready-to-use personal data inventory for DPOs and compliance teams:
+### 2. `inventory` — DPO / ROPA (Art. 37), RIPD Triage (Art. 38) & External Trackers (Art. 33)
+Parses **SQL DDL (`CREATE TABLE`)**, **Prisma**, **Go structs (AST)**, **TypeScript interfaces/classes**, **Python models (Django/SQLAlchemy/Pydantic)**, and **frontend/web external trackers** (GA4/gtag, GTM, AdSense, Meta/TikTok/LinkedIn pixels, Hotjar, Clarity, Mixpanel, Amplitude, PostHog, Segment, Sentry, Datadog RUM, Cloudflare Web Analytics, Plausible/Umami/Vercel, Intercom/HubSpot/RD Station/Crisp) 100% offline to build a ready-to-use personal data & international transfer inventory for DPOs and compliance teams:
 
 ```bash
 # Generate a Markdown ROPA & RIPD triage report

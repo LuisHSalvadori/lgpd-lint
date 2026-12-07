@@ -24,7 +24,7 @@ Percorre o projeto (ignorando `.git`, `node_modules`, binários e regras do `.lg
 | `LGPD001` | `HIGH` | **CPF** válido (validação dos dígitos verificadores) |
 | `LGPD002` | `MEDIUM` | **CNPJ** válido — numérico e **alfanumérico 2026** (IN RFB nº 2.229/2024) |
 | `LGPD003` | `CRITICAL` | **Cartão de crédito ou débito** válido (IIN/BIN + Luhn) |
-| `LGPD004` | `LOW` | **E-mail** pessoal (ignora `example.com` e `noreply`) |
+| `LGPD004` | `LOW` | **E-mail** pessoal (ignora `example.com`, `noreply` e caixas institucionais/DPO como `contato@`, `dpo@`, `privacidade@` — Art. 5º I e Art. 41 § 1º) |
 | `LGPD005` | `LOW` | **Telefone / celular brasileiro** com DDD válido |
 | `LGPD006` | `HIGH` | **Logs de dados sensíveis** (linha única e multi-linha em `console.log`, `print`, `fmt.Print`, `logger.*`, etc.) |
 | `LGPD007` | `HIGH` | **CNH brasileira** válida (dígitos verificadores SENATRAN em contexto de habilitação) |
@@ -65,8 +65,8 @@ lgpd-lint scan . --format sarif --out lgpd.sarif --fail-on high
 
 ---
 
-### 2. `inventory` — Mapa de Dados Pessoais para DPO / ROPA (Art. 37) e RIPD (Art. 38)
-Lê **SQL DDL (`CREATE TABLE`)**, **Prisma**, **Go structs (AST)**, **TypeScript interfaces/classes** e **modelos Python (Django/SQLAlchemy/Pydantic)** 100% offline e gera um inventário completo classificando dados comuns (Art. 5º I), dados sensíveis (Art. 5º II), menores (Art. 14) e dados financeiros/autenticação (RCIS Res. 15/2024):
+### 2. `inventory` — Mapa de Dados Pessoais para DPO / ROPA (Art. 37), RIPD (Art. 38) e Trackers Externos (Art. 33)
+Lê **SQL DDL (`CREATE TABLE`)**, **Prisma**, **Go structs (AST)**, **TypeScript interfaces/classes**, **modelos Python (Django/SQLAlchemy/Pydantic)** e **operadores/trackers externos de front-end** (GA4/gtag, GTM, AdSense, Meta/TikTok/LinkedIn Pixel, Hotjar, Clarity, Mixpanel, Amplitude, PostHog, Segment, Sentry, Datadog RUM, Cloudflare Web Analytics, Plausible/Umami/Vercel, Intercom/HubSpot/RD Station/Crisp) 100% offline e gera um inventário completo classificando dados comuns (Art. 5º I), dados sensíveis (Art. 5º II), menores (Art. 14), dados financeiros/autenticação (RCIS Res. 15/2024) e transferências internacionais (Art. 33 / Res. 19/2024):
 
 ```bash
 # Gerar relatório ROPA e triagem RIPD em Markdown
