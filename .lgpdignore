@@ -1,3 +1,4 @@
 # Ignora arquivos de teste e documentação com exemplos didáticos de PII
 *_test.go
 README.md
+README.pt-BR.md

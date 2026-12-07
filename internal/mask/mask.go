@@ -9,16 +9,19 @@ import (
 
 // Stats tracks how many items of each category were masked.
 type Stats struct {
-	CPFs   int
-	CNPJs  int
-	Cards  int
-	Emails int
-	Phones int
+	CPFs    int
+	CNPJs   int
+	CNHs    int
+	Cards   int
+	Emails  int
+	Phones  int
+	Pix     int
+	Secrets int
 }
 
-// Total returns the total number of masked PII occurrences.
+// Total returns the total number of masked PII/secret occurrences.
 func (s Stats) Total() int {
-	return s.CPFs + s.CNPJs + s.Cards + s.Emails + s.Phones
+	return s.CPFs + s.CNPJs + s.CNHs + s.Cards + s.Emails + s.Phones + s.Pix + s.Secrets
 }
 
 type replacement struct {
@@ -27,7 +30,7 @@ type replacement struct {
 	value string
 }
 
-// Text masks Brazilian PII in arbitrary text (CSV, JSON, SQL, logs) line by line.
+// Text masks Brazilian PII and BR payment tokens in arbitrary text (CSV, JSON, SQL, logs).
 func Text(input string) (string, Stats) {
 	lines := strings.Split(input, "\n")
 	var total Stats
@@ -36,9 +39,12 @@ func Text(input string) (string, Stats) {
 		lines[i] = masked
 		total.CPFs += st.CPFs
 		total.CNPJs += st.CNPJs
+		total.CNHs += st.CNHs
 		total.Cards += st.Cards
 		total.Emails += st.Emails
 		total.Phones += st.Phones
+		total.Pix += st.Pix
+		total.Secrets += st.Secrets
 	}
 	return strings.Join(lines, "\n"), total
 }
@@ -56,6 +62,22 @@ func maskLine(line string) (string, Stats) {
 		return false
 	}
 
+	for _, m := range detector.FindBRGatewayTokens(line) {
+		if overlaps(m.Start, m.End) {
+			continue
+		}
+		reps = append(reps, replacement{m.Start, m.End, "[REDACTED_TOKEN]"})
+		st.Secrets++
+	}
+
+	for _, m := range detector.FindPix(line) {
+		if overlaps(m.Start, m.End) {
+			continue
+		}
+		reps = append(reps, replacement{m.Start, m.End, "[REDACTED_PIX]"})
+		st.Pix++
+	}
+
 	for _, m := range detector.FindCreditCards(line) {
 		if overlaps(m.Start, m.End) {
 			continue
@@ -70,6 +92,14 @@ func maskLine(line string) (string, Stats) {
 		}
 		reps = append(reps, replacement{m.Start, m.End, maskCNPJ(m.Value)})
 		st.CNPJs++
+	}
+
+	for _, m := range detector.FindCNHs(line) {
+		if overlaps(m.Start, m.End) {
+			continue
+		}
+		reps = append(reps, replacement{m.Start, m.End, "***********"})
+		st.CNHs++
 	}
 
 	for _, m := range detector.FindCPFs(line) {
@@ -127,7 +157,6 @@ func maskCNPJ(v string) string {
 }
 
 func maskCard(v string) string {
-	// Keep only the last 4 digits, masking all earlier digits
 	digitsLeft := 0
 	for i := 0; i < len(v); i++ {
 		if v[i] >= '0' && v[i] <= '9' {
@@ -156,7 +185,6 @@ func maskEmail(v string) string {
 }
 
 func maskPhone(v string) string {
-	// Keep last 4 digits, mask earlier digits after DDD
 	idx := strings.LastIndex(v, "-")
 	if idx == -1 {
 		return "****-****"

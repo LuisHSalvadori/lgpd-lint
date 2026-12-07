@@ -118,3 +118,59 @@ func TestSensitiveLogWithNestedParens(t *testing.T) {
 		t.Fatalf("expected 1 sensitive log finding with nested parens, got %d", len(got))
 	}
 }
+
+func TestMultiLineLogTracker(t *testing.T) {
+	lines := []string{
+		`console.log(`,
+		`  "usuario logado:",`,
+		`  user.cpf`,
+		`)`,
+		`const cpf = "nao-e-log"`,
+	}
+	var lt LogTracker
+	var total int
+	for _, l := range lines {
+		total += len(lt.ScanLine(l))
+	}
+	if total != 1 {
+		t.Fatalf("expected 1 multi-line log finding, got %d", total)
+	}
+}
+
+func TestCNHDetection(t *testing.T) {
+	// 12345678900 -> sum1 = 1*9+2*8+3*7+4*6+5*5+6*4+7*3+8*2+9*1 = 165 -> 165%11=0; sum2 = 1*1+...+9*9=285 -> 285%11=10 -> dv2=0
+	if !IsValidCNH("12345678900") {
+		t.Fatal("expected 12345678900 to be a valid CNH")
+	}
+	if IsValidCNH("12345678999") {
+		t.Fatal("expected 12345678999 to be invalid CNH")
+	}
+	if got := FindCNHs("cnh: 12345678900"); len(got) != 1 {
+		t.Fatalf("expected 1 CNH in context, got %d", len(got))
+	}
+	if got := FindCNHs("pedido: 12345678900"); len(got) != 0 {
+		t.Fatalf("expected 0 CNH without context, got %d", len(got))
+	}
+}
+
+func TestPixAndBRGatewayTokens(t *testing.T) {
+	emv := "00020126580014br.gov.bcb.pix0136123e4567-e89b-12d3-a456-4266141740005204000053039865802BR"
+	if got := FindPix(emv); len(got) < 1 {
+		t.Fatalf("expected Pix EMV finding, got %d", len(got))
+	}
+	if got := FindPix(`chave_pix = "123e4567-e89b-12d3-a456-426614174000"`); len(got) != 1 {
+		t.Fatalf("expected 1 Pix EVP UUID finding, got %d", len(got))
+	}
+	if got := FindPix(`request_id = "123e4567-e89b-12d3-a456-426614174000"`); len(got) != 0 {
+		t.Fatalf("expected 0 Pix findings for non-Pix UUID, got %d", len(got))
+	}
+
+	mp := "APP_USR-1234567890123456-010203-abcdef1234567890abcdef1234567890-123456789"
+	asaas := "$aact_YTU5YTE0M2M2N2I4MTliNzk0YTI5N2U5MzdjNWZmNDQ6OjAwMDAwMDAw"
+	pagarme := "sk_live_AbCdEf1234567890XyZ"
+	for _, tok := range []string{mp, asaas, pagarme} {
+		if got := FindBRGatewayTokens("KEY=" + tok); len(got) != 1 {
+			t.Fatalf("expected 1 gateway token finding for %s, got %d", tok[:8], len(got))
+		}
+	}
+}

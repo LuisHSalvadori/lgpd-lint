@@ -16,7 +16,7 @@ func TestCLIScanFlagsAfterTarget(t *testing.T) {
 	}
 
 	var stdout, stderr bytes.Buffer
-	code := run([]string{"scan", dir, "--format", "json", "--fail-on", "high"}, &stdout, &stderr)
+	code := run([]string{"scan", dir, "--format", "json", "--fail-on", "high"}, strings.NewReader(""), &stdout, &stderr)
 	if code != 1 {
 		t.Fatalf("expected exit code 1 for high finding, got %d (stderr: %s)", code, stderr.String())
 	}
@@ -24,16 +24,15 @@ func TestCLIScanFlagsAfterTarget(t *testing.T) {
 		t.Fatalf("expected JSON output with LGPD001, got:\n%s", stdout.String())
 	}
 
-	// Same scan with --fail-on none should return 0
 	stdout.Reset()
 	stderr.Reset()
-	code = run([]string{"scan", dir, "--fail-on", "none"}, &stdout, &stderr)
+	code = run([]string{"scan", dir, "--fail-on", "none"}, strings.NewReader(""), &stdout, &stderr)
 	if code != 0 {
 		t.Fatalf("expected exit code 0 with --fail-on none, got %d", code)
 	}
 }
 
-func TestCLIMaskAndSealRoundTrip(t *testing.T) {
+func TestCLIMaskAndSealStdinRoundTrip(t *testing.T) {
 	dir := t.TempDir()
 
 	// Mask test
@@ -43,7 +42,7 @@ func TestCLIMaskAndSealRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	var stdout, stderr bytes.Buffer
-	if code := run([]string{"mask", inCSV, "--out", outCSV}, &stdout, &stderr); code != 0 {
+	if code := run([]string{"mask", inCSV, "--out", outCSV}, strings.NewReader(""), &stdout, &stderr); code != 0 {
 		t.Fatalf("mask failed with code %d: %s", code, stderr.String())
 	}
 	maskedBytes, err := os.ReadFile(outCSV)
@@ -54,7 +53,7 @@ func TestCLIMaskAndSealRoundTrip(t *testing.T) {
 		t.Fatalf("expected both adjacent CPFs to be masked, got: %s", string(maskedBytes))
 	}
 
-	// Seal + Unseal test
+	// Seal + Unseal via --passphrase-stdin
 	envFile := filepath.Join(dir, ".env")
 	sealedFile := filepath.Join(dir, ".env.sealed")
 	restoredFile := filepath.Join(dir, ".env.restored")
@@ -65,13 +64,13 @@ func TestCLIMaskAndSealRoundTrip(t *testing.T) {
 
 	stdout.Reset()
 	stderr.Reset()
-	if code := run([]string{"seal", envFile, "--keys", "DB_PASS", "--passphrase", "master", "--out", sealedFile}, &stdout, &stderr); code != 0 {
+	if code := run([]string{"seal", envFile, "--keys", "DB_PASS", "--passphrase-stdin", "--out", sealedFile}, strings.NewReader("master-secret\n"), &stdout, &stderr); code != 0 {
 		t.Fatalf("seal failed with code %d: %s", code, stderr.String())
 	}
 
 	stdout.Reset()
 	stderr.Reset()
-	if code := run([]string{"unseal", sealedFile, "--passphrase", "master", "--out", restoredFile}, &stdout, &stderr); code != 0 {
+	if code := run([]string{"unseal", sealedFile, "--passphrase-stdin", "--out", restoredFile}, strings.NewReader("master-secret\n"), &stdout, &stderr); code != 0 {
 		t.Fatalf("unseal failed with code %d: %s", code, stderr.String())
 	}
 	restoredBytes, err := os.ReadFile(restoredFile)
@@ -85,16 +84,16 @@ func TestCLIMaskAndSealRoundTrip(t *testing.T) {
 
 func TestCLIRulesAndUnknownCommand(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	if code := run([]string{"rules"}, &stdout, &stderr); code != 0 {
+	if code := run([]string{"rules"}, strings.NewReader(""), &stdout, &stderr); code != 0 {
 		t.Fatalf("rules failed: %d", code)
 	}
-	if !strings.Contains(stdout.String(), "LGPD006") {
-		t.Fatalf("expected LGPD006 in rules output")
+	if !strings.Contains(stdout.String(), "LGPD009") {
+		t.Fatalf("expected LGPD009 in rules output")
 	}
 
 	stdout.Reset()
 	stderr.Reset()
-	if code := run([]string{"comando-invalido"}, &stdout, &stderr); code != 2 {
+	if code := run([]string{"comando-invalido"}, strings.NewReader(""), &stdout, &stderr); code != 2 {
 		t.Fatalf("expected exit code 2 for unknown command, got %d", code)
 	}
 }

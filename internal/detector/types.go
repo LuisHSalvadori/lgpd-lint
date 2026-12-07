@@ -61,7 +61,7 @@ type Finding struct {
 	File     string   `json:"file"`
 	Line     int      `json:"line"`
 	Column   int      `json:"column"`
-	Match    string   `json:"match"`   // Redacted preview of the match (never leaks full raw PII)
+	Match    string   `json:"match"` // Redacted preview of the match (never leaks full raw PII)
 	Message  string   `json:"message"`
 	Article  string   `json:"article"`
 }
@@ -110,6 +110,27 @@ var Rules = []Rule{
 		Description: "Possível impressão de dado pessoal ou credencial em log de aplicação.",
 		Article:     "LGPD Art. 6º, III (Necessidade) e Art. 46",
 	},
+	{
+		ID:          "LGPD007",
+		Name:        "CNH Exposta",
+		Severity:    SeverityHigh,
+		Description: "Número de CNH brasileira válido encontrado em contexto de habilitação.",
+		Article:     "LGPD Art. 5º, I e Art. 46",
+	},
+	{
+		ID:          "LGPD008",
+		Name:        "Chave ou Payload Pix Exposto",
+		Severity:    SeverityMedium,
+		Description: "Payload Pix EMV (Copia e Cola) ou chave aleatória Pix exposta.",
+		Article:     "LGPD Art. 5º, I e Art. 46",
+	},
+	{
+		ID:          "LGPD009",
+		Name:        "Token de Gateway BR Exposto",
+		Severity:    SeverityCritical,
+		Description: "Chave de API/token de gateway de pagamento brasileiro (Mercado Pago, Asaas, Pagar.me) exposto.",
+		Article:     "LGPD Art. 46 (Segurança de Dados)",
+	},
 }
 
 // RuleByID returns the rule metadata for a given ID.
@@ -130,6 +151,9 @@ func RedactPreview(raw string) string {
 	}
 	if n <= 8 {
 		return raw[:2] + strings.Repeat("*", n-4) + raw[n-2:]
+	}
+	if n > 24 {
+		return raw[:6] + "..." + strings.Repeat("*", 6) + "..." + raw[n-4:]
 	}
 	return raw[:3] + strings.Repeat("*", n-5) + raw[n-2:]
 }

@@ -72,3 +72,31 @@ func TestScanPathRespectsLGPDignore(t *testing.T) {
 		t.Fatalf("expected only real.txt finding, got: %+v", res.Findings)
 	}
 }
+
+func TestIgnoreRecursiveGlobAndNegation(t *testing.T) {
+	dir := t.TempDir()
+
+	ignoreContent := "**/testdata/**\n!a/testdata/keep.csv\n"
+	if err := os.WriteFile(filepath.Join(dir, ".lgpdignore"), []byte(ignoreContent), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	td := filepath.Join(dir, "a", "testdata")
+	if err := os.MkdirAll(td, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(td, "skip.csv"), []byte("529.982.247-25"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(td, "keep.csv"), []byte("529.982.247-25"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := ScanPath(dir, detector.DefaultOptions())
+	if err != nil {
+		t.Fatalf("ScanPath failed: %v", err)
+	}
+	if len(res.Findings) != 1 || res.Findings[0].File != "a/testdata/keep.csv" {
+		t.Fatalf("expected only negated a/testdata/keep.csv finding, got: %+v", res.Findings)
+	}
+}

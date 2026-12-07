@@ -5,7 +5,7 @@ description: Audita código, logs, CSVs, JSONs e arquivos .env em busca de vazam
 
 # lgpd-lint — Skill de Privacidade e LGPD (100% Offline)
 
-Use a CLI `lgpd-lint` para detectar e mitigar exposições de dados pessoais brasileiros sem enviar nenhum dado para serviços externos.
+Use a CLI `lgpd-lint` para detectar e mitigar exposições de dados pessoais brasileiros e tokens de gateways BR sem enviar nenhum dado para serviços externos.
 
 ## Instalação rápida (se `lgpd-lint` não estiver no PATH)
 
@@ -19,25 +19,26 @@ go install github.com/LuisHSalvadori/lgpd-lint/cmd/lgpd-lint@latest
 ```bash
 lgpd-lint scan .
 ```
-- Para saída estruturada (fácil de parsear): `lgpd-lint scan --format json .`
-- Para GitHub Code Scanning: `lgpd-lint scan --format sarif --out lgpd.sarif .`
-- Para filtrar severidade: `lgpd-lint scan --min-severity medium --fail-on high .`
-- Para silenciar um falso positivo intencional em uma linha de código, adicione o comentário `lgpd-lint:ignore` na linha.
+- Para saída estruturada: `lgpd-lint scan . --format json`
+- Para GitHub Code Scanning: `lgpd-lint scan . --format sarif --out lgpd.sarif`
+- Para filtrar severidade: `lgpd-lint scan . --min-severity medium --fail-on high`
+- Para silenciar falso positivo em uma linha, adicione `lgpd-lint:ignore`. Para arquivos/pastas, use `.lgpdignore` (suporta `**` e `!negação`).
 
 ### 2. Mascarar PII brasileiro antes de analisar ou compartilhar arquivos
-Sempre que o usuário tiver um `.csv`, `.json`, `.sql` ou `.log` com dados reais de clientes (CPF, CNPJ, cartão, e-mail, telefone), mascare antes de usar em testes ou compartilhar:
+Sempre que o usuário tiver um `.csv`, `.json`, `.sql` ou `.log` com dados reais de clientes (CPF, CNPJ, CNH, cartão, e-mail, telefone, Pix, tokens BR), mascare antes de usar em testes ou compartilhar:
 ```bash
-lgpd-lint mask --out arquivo_mascarado.csv arquivo_original.csv
+lgpd-lint mask arquivo_original.csv --out arquivo_mascarado.csv
 ```
 
 ### 3. Criptografar variáveis sensíveis em `.env`
 Para proteger valores específicos mantendo os nomes das variáveis legíveis no Git (AES-256-GCM + PBKDF2-HMAC-SHA256):
 ```bash
-LGPD_LINT_KEY="<senha-mestre>" lgpd-lint seal --keys DB_PASSWORD,API_KEY --out .env.sealed .env
-```
-Para restaurar:
-```bash
-LGPD_LINT_KEY="<senha-mestre>" lgpd-lint unseal --out .env .env.sealed
+# Prompt interativo oculto (recomendado para humanos):
+lgpd-lint seal .env --keys DB_PASSWORD,API_KEY --out .env.sealed
+
+# Ou via variável de ambiente / stdin (para automação):
+LGPD_LINT_KEY="<senha-mestre>" lgpd-lint seal .env --keys DB_PASSWORD --out .env.sealed
+LGPD_LINT_KEY="<senha-mestre>" lgpd-lint unseal .env.sealed --out .env
 ```
 
 ## Regras embutidas
@@ -46,6 +47,9 @@ LGPD_LINT_KEY="<senha-mestre>" lgpd-lint unseal --out .env .env.sealed
 - `LGPD003` (CRITICAL): Cartão de crédito válido (algoritmo de Luhn)
 - `LGPD004` (LOW): E-mail pessoal exposto
 - `LGPD005` (LOW): Telefone/celular brasileiro exposto
-- `LGPD006` (HIGH): Impressão de variáveis sensíveis em logs (`console.log`, `print`, `fmt.Print`, etc.)
+- `LGPD006` (HIGH): Impressão de variáveis sensíveis em logs (linha única e multi-linha)
+- `LGPD007` (HIGH): CNH brasileira válida (SENATRAN) em contexto de habilitação
+- `LGPD008` (MEDIUM): Payload Pix EMV (Copia e Cola) ou chave aleatória Pix (EVP/UUID)
+- `LGPD009` (CRITICAL): Token de API de gateway brasileiro (Mercado Pago, Asaas, Pagar.me)
 
 > **Nota:** `lgpd-lint` é uma ferramenta técnica de apoio à segurança e privacidade e não substitui um DPO ou assessoria jurídica.

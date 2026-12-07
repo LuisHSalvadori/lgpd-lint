@@ -6,7 +6,6 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"path"
 	"path/filepath"
 	"strings"
 
@@ -49,7 +48,7 @@ type Result struct {
 }
 
 // ScanPath scans a single file or recursively scans a directory.
-// If a .lgpdignore file exists in the root directory, its glob patterns are respected.
+// If a .lgpdignore file exists in the root directory, its glob patterns (including ** and !negation) are respected.
 func ScanPath(root string, opts detector.Options) (Result, error) {
 	var res Result
 
@@ -70,7 +69,8 @@ func ScanPath(root string, opts detector.Options) (Result, error) {
 		return res, nil
 	}
 
-	ignorePatterns := loadIgnorePatterns(filepath.Join(root, ".lgpdignore"))
+	matcher := LoadIgnoreFile(filepath.Join(root, ".lgpdignore"))
+	canSkipIgnoredDirs := !matcher.HasNegation()
 
 	err = filepath.WalkDir(root, func(p string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
@@ -84,13 +84,18 @@ func ScanPath(root string, opts detector.Options) (Result, error) {
 		rel = filepath.ToSlash(rel)
 
 		if d.IsDir() {
-			if p != root && (DefaultIgnoredDirs[d.Name()] || isIgnored(rel, d.Name(), true, ignorePatterns)) {
-				return filepath.SkipDir
+			if p != root {
+				if DefaultIgnoredDirs[d.Name()] {
+					return filepath.SkipDir
+				}
+				if canSkipIgnoredDirs && matcher.Match(rel, true) {
+					return filepath.SkipDir
+				}
 			}
 			return nil
 		}
 
-		if isIgnored(rel, d.Name(), false, ignorePatterns) {
+		if matcher.Match(rel, false) {
 			return nil
 		}
 
@@ -118,46 +123,6 @@ func ScanPath(root string, opts detector.Options) (Result, error) {
 	return res, err
 }
 
-func loadIgnorePatterns(ignorePath string) []string {
-	f, err := os.Open(ignorePath)
-	if err != nil {
-		return nil
-	}
-	defer f.Close()
-
-	var patterns []string
-	sc := bufio.NewScanner(f)
-	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		patterns = append(patterns, filepath.ToSlash(line))
-	}
-	return patterns
-}
-
-func isIgnored(relPath, baseName string, isDir bool, patterns []string) bool {
-	for _, pat := range patterns {
-		dirOnly := strings.HasSuffix(pat, "/")
-		clean := strings.TrimSuffix(pat, "/")
-		if dirOnly && !isDir {
-			continue
-		}
-		// Match against full relative path or basename
-		if ok, _ := path.Match(clean, relPath); ok {
-			return true
-		}
-		if ok, _ := path.Match(clean, baseName); ok {
-			return true
-		}
-		if isDir && (relPath == clean || baseName == clean) {
-			return true
-		}
-	}
-	return false
-}
-
 func scanFile(absPath, displayPath string, opts detector.Options) ([]detector.Finding, bool, error) {
 	f, err := os.Open(absPath)
 	if err != nil {
@@ -180,6 +145,7 @@ func scanFile(absPath, displayPath string, opts detector.Options) ([]detector.Fi
 	}
 
 	var findings []detector.Finding
+	var logTracker detector.LogTracker
 	sc := bufio.NewScanner(f)
 	// Allow long lines (e.g. minified JSON or SQL dumps up to 2MB)
 	sc.Buffer(make([]byte, 64*1024), 2*1024*1024)
@@ -187,7 +153,7 @@ func scanFile(absPath, displayPath string, opts detector.Options) ([]detector.Fi
 	lineNum := 0
 	for sc.Scan() {
 		lineNum++
-		lineFindings := detector.ScanLine(displayPath, lineNum, sc.Text(), opts)
+		lineFindings := detector.ScanLineWithTracker(displayPath, lineNum, sc.Text(), opts, &logTracker)
 		findings = append(findings, lineFindings...)
 	}
 

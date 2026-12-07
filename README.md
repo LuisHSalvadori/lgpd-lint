@@ -1,81 +1,98 @@
 # lgpd-lint
 
-Scanner, anonimizador de PII brasileiro e cofre seletivo de `.env` focado na **LGPD**, escrito em **Go puro** (zero dependências externas, 100% offline).
+> 🇧🇷 **[Leia em Português](README.pt-BR.md)**
 
-- **CLI rápida em binário único** (Windows, Linux e macOS)
-- **GitHub Action pronta** com suporte a **SARIF** (integra direto na aba *Security* do GitHub)
-- **Skill de IA inclusa** (`skills/lgpd-lint/SKILL.md`) para agentes de código auditarem e mascararem dados automaticamente
+Fast, **100% offline** Brazilian PII & LGPD static scanner, data masker, and selective `.env` vault — written in **pure Go with zero external dependencies**.
+
+[![CI](https://github.com/LuisHSalvadori/lgpd-lint/actions/workflows/ci.yml/badge.svg)](https://github.com/LuisHSalvadori/lgpd-lint/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+
+- **Single-binary CLI** (Windows, Linux, macOS) — zero runtime dependencies, zero third-party supply-chain risk.
+- **GitHub Action ready** with native **SARIF 2.1.0** export for GitHub Code Scanning.
+- **AI Agent Skill included** (`skills/lgpd-lint/SKILL.md`) for Antigravity, Claude Code, Cursor, Gemini CLI, and Codex.
 
 ---
 
-## O que o `lgpd-lint` faz
+## Features
 
-### 1. `scan` — Detecta riscos LGPD no código, logs e arquivos de dados
-Percorre o projeto (ignorando `.git`, `node_modules` e binários) aplicando **validação matemática real** para reduzir falsos positivos:
+### 1. `scan` — Detect LGPD & Brazilian PII risks in code, logs, and data files
+Recursively scans repositories (skipping `.git`, `node_modules`, binaries, and `.lgpdignore` patterns) using **real mathematical check-digit validation** to minimize false positives:
 
-| Regra | Severidade | O que detecta |
+| Rule | Severity | What it detects |
 | :--- | :--- | :--- |
-| `LGPD001` | `HIGH` | CPF válido (validação dos dígitos verificadores) |
-| `LGPD002` | `MEDIUM` | CNPJ válido (validação dos dígitos verificadores) |
-| `LGPD003` | `CRITICAL` | Cartão de crédito válido (algoritmo de Luhn) |
-| `LGPD004` | `LOW` | E-mail pessoal (ignora `example.com` e `noreply`) |
-| `LGPD005` | `LOW` | Telefone / celular brasileiro com DDD válido |
-| `LGPD006` | `HIGH` | Logs imprimindo variáveis sensíveis (`cpf`, `senha`, `rg`, `cartao`, etc.) |
+| `LGPD001` | `HIGH` | Valid Brazilian **CPF** (modulo-11 check digits) |
+| `LGPD002` | `MEDIUM` | Valid Brazilian **CNPJ** (official check digits) |
+| `LGPD003` | `CRITICAL` | Valid **credit card** number (Luhn checksum) |
+| `LGPD004` | `LOW` | Exposed personal **e-mail** (skips `example.com` and `noreply`) |
+| `LGPD005` | `LOW` | Exposed **Brazilian phone number** (valid DDD) |
+| `LGPD006` | `HIGH` | **Sensitive data logging** (single-line & multi-line `console.log`, `print`, `fmt.Print`, `logger.*`, etc.) |
+| `LGPD007` | `HIGH` | Valid Brazilian **CNH** (SENATRAN check digits in driver-license context) |
+| `LGPD008` | `MEDIUM` | **Pix** EMV Copia-e-Cola payloads & random EVP (UUID) keys in Pix context |
+| `LGPD009` | `CRITICAL` | Exposed **Brazilian payment gateway API tokens** (Mercado Pago, Asaas, Pagar.me) |
 
 ```bash
-# Escanear o projeto atual
+# Scan the current repository
 lgpd-lint scan .
 
-# Gerar relatório JSON
-lgpd-lint scan --format json .
+# Export JSON
+lgpd-lint scan . --format json
 
-# Gerar relatório SARIF (para GitHub Code Scanning)
-lgpd-lint scan --format sarif --out lgpd.sarif --fail-on high .
+# Export SARIF 2.1.0 for GitHub Code Scanning
+lgpd-lint scan . --format sarif --out lgpd.sarif --fail-on high
 ```
 
-Para ignorar um falso positivo intencional em uma linha, adicione `lgpd-lint:ignore` no comentário da linha.
+#### Ignoring intentional false positives
+- **Inline:** add `lgpd-lint:ignore` in a comment on the line.
+- **Project-wide:** create a `.lgpdignore` file at the repository root supporting globs, recursive `**`, directory rules (`fixtures/`), and negation (`!important.csv`):
+  ```gitignore
+  # Ignore test files and fixture directories
+  *_test.go
+  **/testdata/**
+  !testdata/must_check.csv
+  ```
 
 ---
 
-### 2. `mask` — Mascara dados pessoais em `.csv`, `.json`, `.sql` e `.log`
-Ideal para anonimizar dumps de produção antes de usar em ambiente de testes ou enviar logs para análise de IA:
+### 2. `mask` — Anonymize Brazilian PII in `.csv`, `.json`, `.sql`, and `.log`
+Safely redact production dumps before using them in staging/testing or sharing logs with AI assistants:
 
 ```bash
-lgpd-lint mask --out clientes_safe.csv clientes.csv
+lgpd-lint mask clients.csv --out clients_safe.csv
 ```
 
-Exemplo:
+Example:
 ```json
-// Antes
-{"nome":"João","cpf":"529.982.247-25","email":"joao.silva@gmail.com","tel":"(11) 98765-4321"}
+// Before
+{"name":"João","cpf":"529.982.247-25","email":"joao.silva@gmail.com","phone":"(11) 98765-4321"}
 
-// Depois
-{"nome":"João","cpf":"***.***.***-**","email":"j***@gmail.com","tel":"(**) *****-4321"}
+// After
+{"name":"João","cpf":"***.***.***-**","email":"j***@gmail.com","phone":"(**) *****-4321"}
 ```
 
 ---
 
-### 3. `seal` / `unseal` — Criptografia seletiva de variáveis `.env`
-Criptografa apenas os **valores** escolhidos usando **AES-256-GCM** + **PBKDF2-HMAC-SHA256** (600.000 iterações, *salt* e *nonce* aleatórios por valor), mantendo os nomes das variáveis e comentários legíveis no Git:
+### 3. `seal` / `unseal` — Selective `.env` encryption (AES-256-GCM)
+Encrypts only selected **values** inside `.env` files while keeping variable names and comments readable in Git. Uses **AES-256-GCM** + **PBKDF2-HMAC-SHA256** (600,000 iterations, random 16-byte salt and 12-byte nonce per value):
 
 ```bash
-# Criptografar apenas DB_PASSWORD e API_KEY
-LGPD_LINT_KEY="sua-senha-mestre" lgpd-lint seal --keys DB_PASSWORD,API_KEY --out .env.sealed .env
+# Interactive hidden passphrase prompt (no shell history leak)
+lgpd-lint seal .env --keys DB_PASSWORD,API_KEY --out .env.sealed
 
-# Descriptografar
-LGPD_LINT_KEY="sua-senha-mestre" lgpd-lint unseal --out .env .env.sealed
+# Or via environment variable / stdin for CI and scripts
+LGPD_LINT_KEY="your-master-key" lgpd-lint seal .env --keys DB_PASSWORD --out .env.sealed
+echo "your-master-key" | lgpd-lint unseal .env.sealed --passphrase-stdin --out .env
 ```
 
 ---
 
-## Instalação
+## Installation
 
 ### Via Go
 ```bash
 go install github.com/LuisHSalvadori/lgpd-lint/cmd/lgpd-lint@latest
 ```
 
-### Compilar localmente
+### Build from source
 ```bash
 git clone https://github.com/LuisHSalvadori/lgpd-lint.git
 cd lgpd-lint
@@ -84,9 +101,9 @@ go build -o lgpd-lint ./cmd/lgpd-lint
 
 ---
 
-## Uso como GitHub Action
+## GitHub Action Usage
 
-Adicione em `.github/workflows/lgpd.yml`:
+Add `.github/workflows/lgpd.yml`:
 
 ```yaml
 name: LGPD Lint
@@ -100,7 +117,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Run lgpd-lint
-        uses: LuisHSalvadori/lgpd-lint@v0.1.0
+        uses: LuisHSalvadori/lgpd-lint@v0.2.0
         with:
           path: "."
           fail-on: "high"
@@ -108,16 +125,16 @@ jobs:
 
 ---
 
-## Uso como Skill de IA
+## AI Agent Skill
 
-O arquivo [`skills/lgpd-lint/SKILL.md`](skills/lgpd-lint/SKILL.md) segue o padrão aberto de Skills para agentes de código (Antigravity, Claude Code, Cursor, Gemini CLI, Codex). Basta apontar seu agente para a pasta `skills/lgpd-lint`.
+[`skills/lgpd-lint/SKILL.md`](skills/lgpd-lint/SKILL.md) follows the open Agent Skills format so AI coding assistants can automatically run `lgpd-lint scan` before commits, `lgpd-lint mask` before inspecting customer logs/CSVs, and `lgpd-lint seal` to protect `.env` secrets.
 
 ---
 
-## Aviso Legal
+## Disclaimer
 
-O `lgpd-lint` é uma ferramenta **técnica open-source** voltada para ajudar desenvolvedores a identificar e reduzir riscos de exposição de dados pessoais. Ele **não substitui** consultoria jurídica, auditoria formal ou um Encarregado de Dados (DPO).
+`lgpd-lint` is an open-source **technical security tool** designed to help developers detect and mitigate personal data exposure risks. It does **not** replace legal counsel, formal compliance audits, or a Data Protection Officer (DPO).
 
-## Licença
+## License
 
-MIT — veja [LICENSE](LICENSE).
+MIT — see [LICENSE](LICENSE).

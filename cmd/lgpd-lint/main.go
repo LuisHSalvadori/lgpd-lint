@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"flag"
 	"fmt"
 	"io"
@@ -14,13 +15,13 @@ import (
 	"github.com/LuisHSalvadori/lgpd-lint/internal/seal"
 )
 
-const version = "0.1.1"
+const version = "0.2.0"
 
 func main() {
-	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }
 
-func run(args []string, stdout, stderr io.Writer) int {
+func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		printUsage(stdout)
 		return 0
@@ -32,9 +33,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case "mask":
 		return runMask(args[1:], stdout, stderr)
 	case "seal":
-		return runSeal(args[1:], stdout, stderr)
+		return runSeal(args[1:], stdin, stdout, stderr)
 	case "unseal":
-		return runUnseal(args[1:], stdout, stderr)
+		return runUnseal(args[1:], stdin, stdout, stderr)
 	case "rules":
 		return runRules(stdout)
 	case "version", "-v", "--version":
@@ -62,7 +63,6 @@ func reorderFlags(args []string, boolFlags map[string]bool) []string {
 		}
 		if strings.HasPrefix(arg, "-") && len(arg) > 1 {
 			flags = append(flags, arg)
-			// If it's a value flag without '=', consume the next token as its value
 			if !strings.Contains(arg, "=") {
 				name := strings.TrimLeft(arg, "-")
 				if !boolFlags[name] && i+1 < len(args) {
@@ -188,42 +188,44 @@ func runMask(args []string, stdout, stderr io.Writer) int {
 		dest = inputPath
 	}
 
+	summary := fmt.Sprintf("OK: %d dado(s) mascarado(s) (CPF=%d CNPJ=%d CNH=%d Cartão=%d Email=%d Tel=%d Pix=%d Token=%d)",
+		stats.Total(), stats.CPFs, stats.CNPJs, stats.CNHs, stats.Cards, stats.Emails, stats.Phones, stats.Pix, stats.Secrets)
+
 	if dest != "" {
 		if err := os.WriteFile(dest, []byte(masked), 0o600); err != nil {
 			fmt.Fprintf(stderr, "Erro ao salvar %q: %v\n", dest, err)
 			return 2
 		}
-		fmt.Fprintf(stdout, "OK: %d dado(s) mascarado(s) (CPF=%d CNPJ=%d Cartão=%d Email=%d Tel=%d) -> %s\n",
-			stats.Total(), stats.CPFs, stats.CNPJs, stats.Cards, stats.Emails, stats.Phones, dest)
+		fmt.Fprintf(stdout, "%s -> %s\n", summary, dest)
 		return 0
 	}
 
 	fmt.Fprint(stdout, masked)
-	fmt.Fprintf(stderr, "OK: %d dado(s) mascarado(s) (CPF=%d CNPJ=%d Cartão=%d Email=%d Tel=%d)\n",
-		stats.Total(), stats.CPFs, stats.CNPJs, stats.Cards, stats.Emails, stats.Phones)
+	fmt.Fprintln(stderr, summary)
 	return 0
 }
 
-func runSeal(args []string, stdout, stderr io.Writer) int {
+func runSeal(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("seal", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 
 	keysFlag := fs.String("keys", "", "Lista separada por vírgula de variáveis para criptografar (vazio = todas)")
-	passFlag := fs.String("passphrase", "", "Senha mestre (recomendado usar variável de ambiente LGPD_LINT_KEY)")
+	passFlag := fs.String("passphrase", "", "Senha mestre (evite em shell; prefira LGPD_LINT_KEY, --passphrase-stdin ou prompt interativo)")
+	passStdin := fs.Bool("passphrase-stdin", false, "Lê a senha mestre da entrada padrão (stdin)")
 	outFile := fs.String("out", "", "Arquivo de saída (se omitido, sobrescreve o arquivo de entrada)")
 
-	reordered := reorderFlags(args, map[string]bool{"h": true, "help": true})
+	reordered := reorderFlags(args, map[string]bool{"passphrase-stdin": true, "h": true, "help": true})
 	if err := fs.Parse(reordered); err != nil {
 		return 2
 	}
 	if fs.NArg() == 0 {
-		fmt.Fprintln(stderr, "Uso: lgpd-lint seal [--keys VAR1,VAR2] [--out .env.enc] <.env>")
+		fmt.Fprintln(stderr, "Uso: lgpd-lint seal [--keys VAR1,VAR2] [--passphrase-stdin] [--out .env.enc] <.env>")
 		return 2
 	}
 
-	pass := resolvePassphrase(*passFlag)
-	if pass == "" {
-		fmt.Fprintln(stderr, "Erro: informe a senha via variável LGPD_LINT_KEY ou flag --passphrase")
+	pass, err := resolvePassphrase(*passFlag, *passStdin, stdin, stderr)
+	if err != nil {
+		fmt.Fprintf(stderr, "Erro: %v\n", err)
 		return 2
 	}
 
@@ -258,25 +260,26 @@ func runSeal(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-func runUnseal(args []string, stdout, stderr io.Writer) int {
+func runUnseal(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("unseal", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 
-	passFlag := fs.String("passphrase", "", "Senha mestre (recomendado usar variável de ambiente LGPD_LINT_KEY)")
+	passFlag := fs.String("passphrase", "", "Senha mestre (evite em shell; prefira LGPD_LINT_KEY, --passphrase-stdin ou prompt interativo)")
+	passStdin := fs.Bool("passphrase-stdin", false, "Lê a senha mestre da entrada padrão (stdin)")
 	outFile := fs.String("out", "", "Arquivo de saída (se omitido, sobrescreve o arquivo de entrada)")
 
-	reordered := reorderFlags(args, map[string]bool{"h": true, "help": true})
+	reordered := reorderFlags(args, map[string]bool{"passphrase-stdin": true, "h": true, "help": true})
 	if err := fs.Parse(reordered); err != nil {
 		return 2
 	}
 	if fs.NArg() == 0 {
-		fmt.Fprintln(stderr, "Uso: lgpd-lint unseal [--out .env] <.env.enc>")
+		fmt.Fprintln(stderr, "Uso: lgpd-lint unseal [--passphrase-stdin] [--out .env] <.env.enc>")
 		return 2
 	}
 
-	pass := resolvePassphrase(*passFlag)
-	if pass == "" {
-		fmt.Fprintln(stderr, "Erro: informe a senha via variável LGPD_LINT_KEY ou flag --passphrase")
+	pass, err := resolvePassphrase(*passFlag, *passStdin, stdin, stderr)
+	if err != nil {
+		fmt.Fprintf(stderr, "Erro: %v\n", err)
 		return 2
 	}
 
@@ -313,16 +316,38 @@ func runUnseal(args []string, stdout, stderr io.Writer) int {
 func runRules(stdout io.Writer) int {
 	fmt.Fprintln(stdout, "Regras embutidas do lgpd-lint:")
 	for _, r := range detector.Rules {
-		fmt.Fprintf(stdout, "  %-8s [%-8s] %-28s %s (%s)\n", r.ID, strings.ToUpper(string(r.Severity)), r.Name, r.Description, r.Article)
+		fmt.Fprintf(stdout, "  %-8s [%-8s] %-30s %s (%s)\n", r.ID, strings.ToUpper(string(r.Severity)), r.Name, r.Description, r.Article)
 	}
 	return 0
 }
 
-func resolvePassphrase(flagVal string) string {
+func resolvePassphrase(flagVal string, fromStdin bool, stdin io.Reader, stderr io.Writer) (string, error) {
 	if flagVal != "" {
-		return flagVal
+		fmt.Fprintln(stderr, "Aviso de segurança: --passphrase pode ficar registrado no histórico do shell. Prefira LGPD_LINT_KEY, --passphrase-stdin ou o prompt interativo oculto.")
+		return flagVal, nil
 	}
-	return os.Getenv("LGPD_LINT_KEY")
+	if fromStdin {
+		line, err := bufio.NewReader(stdin).ReadString('\n')
+		if err != nil && err != io.EOF {
+			return "", fmt.Errorf("falha ao ler senha do stdin: %w", err)
+		}
+		pass := strings.TrimRight(line, "\r\n")
+		if pass == "" {
+			return "", fmt.Errorf("nenhuma senha recebida via stdin")
+		}
+		return pass, nil
+	}
+	if env := os.Getenv("LGPD_LINT_KEY"); env != "" {
+		return env, nil
+	}
+	pass, err := readHiddenPassphrase("Senha mestre: ", stderr)
+	if err != nil {
+		return "", fmt.Errorf("informe a senha via LGPD_LINT_KEY, --passphrase-stdin ou terminal interativo (%v)", err)
+	}
+	if pass == "" {
+		return "", fmt.Errorf("senha mestre não pode ser vazia")
+	}
+	return pass, nil
 }
 
 func parseKeys(raw string) map[string]bool {
@@ -344,7 +369,7 @@ func printUsage(w io.Writer) {
 
 Uso:
   lgpd-lint scan   [flags] [caminho]   Escaneia código, CSV, JSON, SQL e logs em busca de riscos LGPD
-  lgpd-lint mask   [flags] <arquivo>   Mascara PII brasileiro (CPF, CNPJ, cartão, e-mail, telefone)
+  lgpd-lint mask   [flags] <arquivo>   Mascara PII brasileiro (CPF, CNPJ, CNH, cartão, e-mail, tel, Pix, tokens)
   lgpd-lint seal   [flags] <.env>      Criptografa valores de variáveis .env com AES-256-GCM
   lgpd-lint unseal [flags] <.env>      Descriptografa valores de variáveis .env
   lgpd-lint rules                      Lista todas as regras de detecção
@@ -354,6 +379,7 @@ Exemplos:
   lgpd-lint scan .
   lgpd-lint scan . --format sarif --out lgpd.sarif --fail-on high
   lgpd-lint mask clientes.csv --out clientes_safe.csv
-  LGPD_LINT_KEY="minha-senha" lgpd-lint seal .env --keys DB_PASS,API_KEY
+  lgpd-lint seal .env --keys DB_PASS,API_KEY   (abre prompt interativo oculto)
+  echo "minha-senha" | lgpd-lint seal .env --passphrase-stdin --out .env.sealed
 `, version)
 }
