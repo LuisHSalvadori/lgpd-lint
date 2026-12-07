@@ -22,21 +22,33 @@ Recursively scans repositories (skipping `.git`, `node_modules`, binaries, and `
 | Rule | Severity | What it detects |
 | :--- | :--- | :--- |
 | `LGPD001` | `HIGH` | Valid Brazilian **CPF** (modulo-11 check digits) |
-| `LGPD002` | `MEDIUM` | Valid Brazilian **CNPJ** (official check digits) |
-| `LGPD003` | `CRITICAL` | Valid **credit card** number (Luhn checksum) |
+| `LGPD002` | `MEDIUM` | Valid Brazilian **CNPJ** — numeric & **2026 alphanumeric** (IN RFB nº 2.229/2024) |
+| `LGPD003` | `CRITICAL` | Valid **credit or debit card** number (IIN/BIN + Luhn checksum) |
 | `LGPD004` | `LOW` | Exposed personal **e-mail** (skips `example.com` and `noreply`) |
 | `LGPD005` | `LOW` | Exposed **Brazilian phone number** (valid DDD) |
 | `LGPD006` | `HIGH` | **Sensitive data logging** (single-line & multi-line `console.log`, `print`, `fmt.Print`, `logger.*`, etc.) |
 | `LGPD007` | `HIGH` | Valid Brazilian **CNH** (SENATRAN check digits in driver-license context) |
 | `LGPD008` | `MEDIUM` | **Pix** EMV Copia-e-Cola payloads & random EVP (UUID) keys in Pix context |
-| `LGPD009` | `CRITICAL` | Exposed **Brazilian payment gateway API tokens** (Mercado Pago, Asaas, Pagar.me) |
+| `LGPD009` | `CRITICAL` | Exposed **payment gateway API tokens** (Stripe, Mercado Pago, Asaas, Pagar.me, PayPal, NuPay, Efí, AbacatePay, PagBank, OpenPix, Square, Adyen, Braintree, Stone, Cielo, Rede, Hotmart, Kiwify) |
+| `LGPD010` | `CRITICAL` | Valid Brazilian **CNS / Cartão SUS** (15 digits, DATASUS checksum — sensitive health data, Art. 5º II) |
+| `LGPD011` | `HIGH` | Valid **PIS / PASEP / NIS / NIT** (11 digits, official checksum) |
+| `LGPD012` | `HIGH` | Valid Brazilian **Título de Eleitor** (12 digits, TSE checksum & UF validation) |
+| `LGPD013` | `HIGH` | Valid **Brazilian IBAN** (29 chars, Mod-97) & structured **bank agency + account** pairs |
+| `LGPD014` | `CRITICAL` | Exposed **messaging & email API tokens** (WhatsApp/Meta Cloud API, Z-API, Evolution API, SendGrid, Resend, Twilio, Telegram Bot) |
+| `LGPD015` | `CRITICAL` | Exposed **PEM private keys** & **ICP-Brasil A1 digital certificates** (`.pfx` / `.p12`) |
+| `LGPD016` | `HIGH` | **External AI / Observability PII Sinks** (OpenAI, Anthropic, Gemini, LangChain, Sentry, Datadog, Bugsnag, NewRelic — Res. ANPD nº 19/2024) |
 
 ```bash
 # Scan the current repository
 lgpd-lint scan .
 
-# Export JSON
-lgpd-lint scan . --format json
+# Scan only Git staged files (great for pre-commit) or a PR diff
+lgpd-lint scan . --staged --fail-on high
+lgpd-lint scan . --diff origin/main --fail-on high
+
+# Freeze legacy findings in a zero-PII SHA-256 baseline and fail only on NEW leaks
+lgpd-lint scan . --write-baseline .lgpd-baseline.json
+lgpd-lint scan . --baseline .lgpd-baseline.json --fail-on high
 
 # Export SARIF 2.1.0 for GitHub Code Scanning
 lgpd-lint scan . --format sarif --out lgpd.sarif --fail-on high
@@ -54,7 +66,21 @@ lgpd-lint scan . --format sarif --out lgpd.sarif --fail-on high
 
 ---
 
-### 2. `mask` — Anonymize Brazilian PII in `.csv`, `.json`, `.sql`, and `.log`
+### 2. `inventory` — DPO / ROPA (Art. 37) & RIPD Triage (Art. 38) Data Mapper
+Parses **SQL DDL (`CREATE TABLE`)**, **Prisma**, **Go structs (AST)**, **TypeScript interfaces/classes**, and **Python models (Django/SQLAlchemy/Pydantic)** 100% offline to build a ready-to-use personal data inventory for DPOs and compliance teams:
+
+```bash
+# Generate a Markdown ROPA & RIPD triage report
+lgpd-lint inventory . --format markdown --out ROPA.md
+
+# Or export structured JSON / CSV (with CSV formula-injection protection)
+lgpd-lint inventory . --format json --out ropa.json
+lgpd-lint inventory . --format csv --out ropa.csv
+```
+
+---
+
+### 3. `mask` — Anonymize Brazilian PII in `.csv`, `.json`, `.sql`, and `.log`
 Safely redact production dumps before using them in staging/testing or sharing logs with AI assistants:
 
 ```bash
@@ -72,7 +98,7 @@ Example:
 
 ---
 
-### 3. `seal` / `unseal` — Selective `.env` encryption (AES-256-GCM + AAD)
+### 4. `seal` / `unseal` — Selective `.env` encryption (AES-256-GCM + AAD)
 Encrypts only selected **values** inside `.env` files while keeping variable names, `export` prefixes, and comments readable in Git. Uses **AES-256-GCM** with **key-bound AAD** (preventing ciphertext swapping between keys) + **PBKDF2-HMAC-SHA256** (600,000 iterations, random 16-byte salt and 12-byte nonce per value):
 
 ```bash
@@ -166,6 +192,8 @@ jobs:
 | `min-severity` | `"low"` | Minimum severity reported: `low`, `medium`, `high`, `critical` |
 | `fail-on` | `"high"` | Minimum severity to fail the workflow (`none` to warn only) |
 | `no-logs` | `"false"` | Disable sensitive logging detection (`LGPD006`) |
+| `no-sinks` | `"false"` | Disable external AI/observability PII sink detection (`LGPD016`) |
+| `baseline` | `""` | Optional path to a `.lgpd-baseline.json` SHA-256 baseline file |
 
 ---
 

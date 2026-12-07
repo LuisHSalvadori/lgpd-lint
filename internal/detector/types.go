@@ -57,19 +57,21 @@ type Rule struct {
 
 // Finding represents a detected LGPD risk in a file.
 type Finding struct {
-	RuleID   string   `json:"rule_id"`
-	RuleName string   `json:"rule_name"`
-	Severity Severity `json:"severity"`
-	File     string   `json:"file"`
-	Line     int      `json:"line"`
-	Column   int      `json:"column"` // 1-based Unicode character column
-	Match    string   `json:"match"`  // Redacted preview (never leaks raw PII)
-	Message  string   `json:"message"`
-	Article  string   `json:"article"`
+	RuleID      string   `json:"rule_id"`
+	RuleName    string   `json:"rule_name"`
+	Severity    Severity `json:"severity"`
+	File        string   `json:"file"`
+	Line        int      `json:"line"`
+	Column      int      `json:"column"` // 1-based Unicode character column
+	Match       string   `json:"match"`  // Redacted preview (never leaks raw PII)
+	Message     string   `json:"message"`
+	Article     string   `json:"article"`
+	ContextHash string   `json:"-"` // Internal SHA-256 of normalized line (never serialized; used for baseline)
 }
 
 // Rules is the catalog of all built-in LGPD detection rules aligned with
-// Lei nº 13.709/2018 (LGPD) and Resolução CD/ANPD nº 15/2024 (RCIS).
+// Lei nº 13.709/2018 (LGPD), IN RFB nº 2.229/2024 (CNPJ Alfanumérico),
+// and Resolução CD/ANPD nº 15/2024 (RCIS).
 var Rules = []Rule{
 	{
 		ID:               "LGPD001",
@@ -86,16 +88,16 @@ var Rules = []Rule{
 		Name:             "CNPJ Exposto",
 		Severity:         SeverityMedium,
 		SecuritySeverity: "5.0",
-		Description:      "Número de CNPJ válido encontrado em texto plano.",
-		Article:          "LGPD Art. 46 (Segurança de Dados)",
+		Description:      "Número de CNPJ (numérico ou alfanumérico 2026) válido encontrado em texto plano.",
+		Article:          "LGPD Art. 46 e IN RFB nº 2.229/2024",
 	},
 	{
 		ID:               "LGPD003",
-		Identifier:       "ExposedCreditCard",
-		Name:             "Cartão de Crédito Exposto",
+		Identifier:       "ExposedPaymentCard",
+		Name:             "Cartão de Crédito ou Débito Exposto",
 		Severity:         SeverityCritical,
 		SecuritySeverity: "9.1",
-		Description:      "Número de cartão de crédito válido (Luhn) encontrado em texto plano.",
+		Description:      "Número de cartão de crédito/débito válido (IIN + Luhn) encontrado em texto plano.",
 		Article:          "LGPD Art. 46, Resolução CD/ANPD nº 15/2024 e PCI-DSS",
 	},
 	{
@@ -145,12 +147,75 @@ var Rules = []Rule{
 	},
 	{
 		ID:               "LGPD009",
-		Identifier:       "ExposedBrazilianGatewayToken",
-		Name:             "Token de Gateway BR Exposto",
+		Identifier:       "ExposedPaymentGatewayToken",
+		Name:             "Token de Gateway de Pagamento Exposto",
 		Severity:         SeverityCritical,
 		SecuritySeverity: "9.8",
-		Description:      "Chave de API/token de gateway de pagamento brasileiro (Mercado Pago, Asaas, Pagar.me) exposto.",
+		Description:      "Chave de API/token de gateway de pagamento (Stripe, Mercado Pago, Asaas, Pagar.me, PayPal, NuPay, Efí, AbacatePay, PagBank, etc.) exposto.",
 		Article:          "LGPD Art. 46 e Resolução CD/ANPD nº 15/2024",
+	},
+	{
+		ID:               "LGPD010",
+		Identifier:       "ExposedBrazilianCNS",
+		Name:             "Cartão Nacional de Saúde (CNS/SUS) Exposto",
+		Severity:         SeverityCritical,
+		SecuritySeverity: "9.0",
+		Description:      "Número de CNS (Cartão SUS) válido encontrado em texto plano — dado pessoal sensível de saúde.",
+		Article:          "LGPD Art. 5º, II (Dado Sensível), Art. 11 e Resolução CD/ANPD nº 15/2024",
+	},
+	{
+		ID:               "LGPD011",
+		Identifier:       "ExposedBrazilianPIS",
+		Name:             "PIS/PASEP/NIS Exposto",
+		Severity:         SeverityHigh,
+		SecuritySeverity: "7.5",
+		Description:      "Número de PIS/PASEP/NIS/NIT válido encontrado em texto plano.",
+		Article:          "LGPD Art. 5º, I e Art. 46",
+	},
+	{
+		ID:               "LGPD012",
+		Identifier:       "ExposedBrazilianVoterID",
+		Name:             "Título de Eleitor Exposto",
+		Severity:         SeverityHigh,
+		SecuritySeverity: "7.5",
+		Description:      "Número de Título de Eleitor brasileiro válido (TSE) encontrado em texto plano.",
+		Article:          "LGPD Art. 5º, I e Art. 46",
+	},
+	{
+		ID:               "LGPD013",
+		Identifier:       "ExposedBrazilianBankAccount",
+		Name:             "Conta Bancária ou IBAN Brasileiro Exposto",
+		Severity:         SeverityHigh,
+		SecuritySeverity: "7.8",
+		Description:      "IBAN brasileiro válido (Mod-97) ou combinação de agência e conta bancária exposta.",
+		Article:          "LGPD Art. 46 e Resolução CD/ANPD nº 15/2024",
+	},
+	{
+		ID:               "LGPD014",
+		Identifier:       "ExposedMessagingAPIToken",
+		Name:             "Token de Mensageria/Comunicação Exposto",
+		Severity:         SeverityCritical,
+		SecuritySeverity: "9.2",
+		Description:      "Token de API de mensageria/e-mail (WhatsApp/Meta, Z-API, Evolution API, SendGrid, Resend, Twilio, Telegram) exposto.",
+		Article:          "LGPD Art. 46 e Resolução CD/ANPD nº 15/2024",
+	},
+	{
+		ID:               "LGPD015",
+		Identifier:       "ExposedPrivateKeyOrCertificate",
+		Name:             "Chave Privada ou Certificado Digital A1 Exposto",
+		Severity:         SeverityCritical,
+		SecuritySeverity: "9.8",
+		Description:      "Chave privada PEM ou arquivo de certificado digital ICP-Brasil A1 (.pfx/.p12) exposto no repositório.",
+		Article:          "LGPD Art. 46 e Resolução CD/ANPD nº 15/2024",
+	},
+	{
+		ID:               "LGPD016",
+		Identifier:       "SensitiveDataExternalSink",
+		Name:             "Envio de Dado Sensível para Serviço Externo (IA/Observabilidade)",
+		Severity:         SeverityHigh,
+		SecuritySeverity: "8.2",
+		Description:      "Possível envio de dado pessoal, sensível ou credencial para SDK externo de IA/LLM (OpenAI, Anthropic, Gemini, LangChain) ou observabilidade (Sentry, Datadog, Bugsnag, NewRelic).",
+		Article:          "LGPD Art. 6º, III, Art. 33 e Resolução CD/ANPD nº 19/2024",
 	},
 }
 

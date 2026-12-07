@@ -1,5 +1,5 @@
 name: "LGPD Lint"
-description: "100% offline Brazilian PII & LGPD static scanner for code, logs, CSV, JSON, and SQL with SARIF 2.1.0 output."
+description: "100% offline Brazilian PII & LGPD static scanner, DPO/ROPA inventory mapper, and SARIF 2.1.0 GitHub Action."
 author: "LuisHSalvadori"
 branding:
   icon: "shield"
@@ -30,6 +30,14 @@ inputs:
     description: "Disable sensitive logging detection (LGPD006)"
     required: false
     default: "false"
+  no-sinks:
+    description: "Disable external AI/observability PII sink detection (LGPD016)"
+    required: false
+    default: "false"
+  baseline:
+    description: "Optional path to a .lgpd-baseline.json SHA-256 baseline file"
+    required: false
+    default: ""
 
 runs:
   using: "docker"
@@ -40,6 +48,8 @@ runs:
     - "--min-severity=${{ inputs.min-severity }}"
     - "--fail-on=${{ inputs.fail-on }}"
     - "--no-logs=${{ inputs.no-logs }}"
+    - "--no-sinks=${{ inputs.no-sinks }}"
+    - "--baseline=${{ inputs.baseline }}"
     - "--out=${{ inputs.out }}"
     - "--"
     - "${{ inputs.path }}"

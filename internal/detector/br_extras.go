@@ -6,7 +6,7 @@ import (
 )
 
 var (
-	// 11-digit CNH candidate (checked only when CNH context is present on the line)
+	// 11-digit CNH candidate (checked only when CNH context precedes the candidate locally)
 	cnhRegex        = regexp.MustCompile(`\d{11}`)
 	cnhContextRegex = regexp.MustCompile(`(?i)\b(cnh|habilitacao|habilitação|carteira_motorista|driver_license)\b`)
 
@@ -16,11 +16,6 @@ var (
 	// Pix random EVP key (UUID v4) when paired with Pix context on the line
 	uuidRegex       = regexp.MustCompile(`[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}`)
 	pixContextRegex = regexp.MustCompile(`(?i)\b(pix|chave_pix|chavepix|pix_key|pixkey|evp)\b`)
-
-	// Brazilian payment gateway API tokens
-	mercadoPagoRegex = regexp.MustCompile(`APP_USR-[0-9]{10,20}-[0-9]{4,8}-[a-fA-F0-9]{20,40}-[0-9]{6,15}`)
-	asaasRegex       = regexp.MustCompile(`\$aact_[A-Za-z0-9+/=_\-]{20,}`)
-	pagarmeRegex     = regexp.MustCompile(`\b(?:sk|ak)_live_[A-Za-z0-9]{16,}\b`)
 )
 
 // IsValidCNH validates an 11-digit Brazilian CNH using the official SENATRAN check-digit algorithm.
@@ -62,7 +57,7 @@ func IsValidCNH(raw string) bool {
 	return dv2 == int(digits[10]-'0')
 }
 
-// FindCNHs returns valid CNH matches on lines that mention CNH / driver license context.
+// FindCNHs returns valid CNH matches preceded locally by CNH / driver-license context.
 func FindCNHs(line string) []RawMatch {
 	if !cnhContextRegex.MatchString(line) {
 		return nil
@@ -71,6 +66,9 @@ func FindCNHs(line string) []RawMatch {
 	for _, loc := range cnhRegex.FindAllStringIndex(line, -1) {
 		start, end := loc[0], loc[1]
 		if !hasDigitBoundary(line, start, end) {
+			continue
+		}
+		if !hasPrecedingContext(line, start, cnhContextRegex, 28) {
 			continue
 		}
 		candidate := line[start:end]
@@ -110,31 +108,5 @@ func FindPix(line string) []RawMatch {
 		}
 	}
 
-	return matches
-}
-
-// FindBRGatewayTokens detects exposed API keys from major Brazilian payment gateways.
-func FindBRGatewayTokens(line string) []RawMatch {
-	type pattern struct {
-		re   *regexp.Regexp
-		name string
-	}
-	patterns := []pattern{
-		{mercadoPagoRegex, "Mercado Pago"},
-		{asaasRegex, "Asaas"},
-		{pagarmeRegex, "Pagar.me"},
-	}
-
-	var matches []RawMatch
-	for _, p := range patterns {
-		for _, loc := range p.re.FindAllStringIndex(line, -1) {
-			matches = append(matches, RawMatch{
-				Start: loc[0],
-				End:   loc[1],
-				Value: line[loc[0]:loc[1]],
-				Note:  p.name,
-			})
-		}
-	}
 	return matches
 }

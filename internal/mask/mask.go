@@ -12,6 +12,10 @@ type Stats struct {
 	CPFs    int
 	CNPJs   int
 	CNHs    int
+	CNS     int
+	PIS     int
+	Voters  int
+	Banks   int
 	Cards   int
 	Emails  int
 	Phones  int
@@ -21,7 +25,7 @@ type Stats struct {
 
 // Total returns the total number of masked PII/secret occurrences.
 func (s Stats) Total() int {
-	return s.CPFs + s.CNPJs + s.CNHs + s.Cards + s.Emails + s.Phones + s.Pix + s.Secrets
+	return s.CPFs + s.CNPJs + s.CNHs + s.CNS + s.PIS + s.Voters + s.Banks + s.Cards + s.Emails + s.Phones + s.Pix + s.Secrets
 }
 
 type replacement struct {
@@ -30,7 +34,7 @@ type replacement struct {
 	value string
 }
 
-// Text masks Brazilian PII and BR payment tokens in arbitrary text (CSV, JSON, SQL, logs).
+// Text masks Brazilian PII and API tokens in arbitrary text (CSV, JSON, SQL, logs).
 func Text(input string) (string, Stats) {
 	lines := strings.Split(input, "\n")
 	var total Stats
@@ -40,6 +44,10 @@ func Text(input string) (string, Stats) {
 		total.CPFs += st.CPFs
 		total.CNPJs += st.CNPJs
 		total.CNHs += st.CNHs
+		total.CNS += st.CNS
+		total.PIS += st.PIS
+		total.Voters += st.Voters
+		total.Banks += st.Banks
 		total.Cards += st.Cards
 		total.Emails += st.Emails
 		total.Phones += st.Phones
@@ -62,7 +70,15 @@ func maskLine(line string) (string, Stats) {
 		return false
 	}
 
-	for _, m := range detector.FindBRGatewayTokens(line) {
+	for _, m := range detector.FindPaymentGatewayTokens(line) {
+		if overlaps(m.Start, m.End) {
+			continue
+		}
+		reps = append(reps, replacement{m.Start, m.End, "[REDACTED_TOKEN]"})
+		st.Secrets++
+	}
+
+	for _, m := range detector.FindMessagingTokens(line) {
 		if overlaps(m.Start, m.End) {
 			continue
 		}
@@ -76,6 +92,14 @@ func maskLine(line string) (string, Stats) {
 		}
 		reps = append(reps, replacement{m.Start, m.End, "[REDACTED_PIX]"})
 		st.Pix++
+	}
+
+	for _, m := range detector.FindCNS(line) {
+		if overlaps(m.Start, m.End) {
+			continue
+		}
+		reps = append(reps, replacement{m.Start, m.End, maskCNS(m.Value)})
+		st.CNS++
 	}
 
 	for _, m := range detector.FindCreditCards(line) {
@@ -100,6 +124,42 @@ func maskLine(line string) (string, Stats) {
 		}
 		reps = append(reps, replacement{m.Start, m.End, "***********"})
 		st.CNHs++
+	}
+
+	for _, m := range detector.FindPIS(line) {
+		if overlaps(m.Start, m.End) {
+			continue
+		}
+		reps = append(reps, replacement{m.Start, m.End, maskPIS(m.Value)})
+		st.PIS++
+	}
+
+	for _, m := range detector.FindVoterIDs(line) {
+		if overlaps(m.Start, m.End) {
+			continue
+		}
+		reps = append(reps, replacement{m.Start, m.End, maskVoterID(m.Value)})
+		st.Voters++
+	}
+
+	for _, m := range detector.FindBankAccounts(line) {
+		if overlaps(m.Start, m.End) {
+			continue
+		}
+		if m.Note == "IBAN Brasileiro" {
+			reps = append(reps, replacement{m.Start, m.End, "[REDACTED_IBAN]"})
+			st.Banks++
+		}
+	}
+
+	for _, m := range detector.FindBankAccountFieldSpans(line) {
+		if overlaps(m.Start, m.End) {
+			continue
+		}
+		reps = append(reps, replacement{m.Start, m.End, "****"})
+		if m.Note == "conta" {
+			st.Banks++
+		}
 	}
 
 	for _, m := range detector.FindCPFs(line) {
@@ -130,7 +190,6 @@ func maskLine(line string) (string, Stats) {
 		return line, st
 	}
 
-	// Apply replacements from right to left so byte offsets remain valid
 	sort.Slice(reps, func(i, j int) bool {
 		return reps[i].start > reps[j].start
 	})
@@ -154,6 +213,30 @@ func maskCNPJ(v string) string {
 		return "**.***.***/****-**"
 	}
 	return "**************"
+}
+
+func maskCNS(v string) string {
+	if strings.Contains(v, " ") {
+		return "*** **** **** ****"
+	}
+	return "***************"
+}
+
+func maskPIS(v string) string {
+	if strings.Contains(v, ".") || strings.Contains(v, "-") {
+		return "***.*****.**-*"
+	}
+	return "***********"
+}
+
+func maskVoterID(v string) string {
+	if strings.Contains(v, " ") {
+		return "**** **** ****"
+	}
+	if strings.Contains(v, ".") {
+		return "****.****.****"
+	}
+	return "************"
 }
 
 func maskCard(v string) string {
@@ -181,7 +264,8 @@ func maskEmail(v string) string {
 	if len(parts) != 2 || len(parts[0]) == 0 {
 		return "***@***"
 	}
-	return parts[0][:1] + "***@" + parts[1]
+	runes := []rune(parts[0])
+	return string(runes[:1]) + "***@" + parts[1]
 }
 
 func maskPhone(v string) string {

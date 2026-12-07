@@ -50,7 +50,8 @@ func (lt *LogTracker) AdvanceOnly(line string) {
 func (lt *LogTracker) ScanLine(line string) []RawMatch {
 	clean := strings.TrimPrefix(line, "\uFEFF")
 	trimmed := strings.TrimSpace(clean)
-	if strings.HasPrefix(trimmed, "//") || strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, "*") {
+	if trimmed == "" || strings.HasPrefix(trimmed, "//") || strings.HasPrefix(trimmed, "#") ||
+		strings.HasPrefix(trimmed, "/*") || strings.HasPrefix(trimmed, "* ") || trimmed == "*" {
 		return nil
 	}
 

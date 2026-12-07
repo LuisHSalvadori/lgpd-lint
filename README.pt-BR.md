@@ -22,21 +22,33 @@ Percorre o projeto (ignorando `.git`, `node_modules`, binários e regras do `.lg
 | Regra | Severidade | O que detecta |
 | :--- | :--- | :--- |
 | `LGPD001` | `HIGH` | **CPF** válido (validação dos dígitos verificadores) |
-| `LGPD002` | `MEDIUM` | **CNPJ** válido (validação dos dígitos verificadores) |
-| `LGPD003` | `CRITICAL` | **Cartão de crédito** válido (algoritmo de Luhn) |
+| `LGPD002` | `MEDIUM` | **CNPJ** válido — numérico e **alfanumérico 2026** (IN RFB nº 2.229/2024) |
+| `LGPD003` | `CRITICAL` | **Cartão de crédito ou débito** válido (IIN/BIN + Luhn) |
 | `LGPD004` | `LOW` | **E-mail** pessoal (ignora `example.com` e `noreply`) |
 | `LGPD005` | `LOW` | **Telefone / celular brasileiro** com DDD válido |
 | `LGPD006` | `HIGH` | **Logs de dados sensíveis** (linha única e multi-linha em `console.log`, `print`, `fmt.Print`, `logger.*`, etc.) |
 | `LGPD007` | `HIGH` | **CNH brasileira** válida (dígitos verificadores SENATRAN em contexto de habilitação) |
 | `LGPD008` | `MEDIUM` | **Pix** EMV Copia e Cola e chave aleatória (EVP/UUID) em contexto Pix |
-| `LGPD009` | `CRITICAL` | **Tokens de gateways brasileiros** (Mercado Pago, Asaas, Pagar.me) |
+| `LGPD009` | `CRITICAL` | **Tokens de gateways de pagamento** (Stripe, Mercado Pago, Asaas, Pagar.me, PayPal, NuPay, Efí, AbacatePay, PagBank, OpenPix, Square, Adyen, Braintree, Stone, Cielo, Rede, Hotmart, Kiwify) |
+| `LGPD010` | `CRITICAL` | **CNS / Cartão SUS** válido (15 dígitos DATASUS — dado pessoal sensível de saúde, Art. 5º II) |
+| `LGPD011` | `HIGH` | **PIS / PASEP / NIS / NIT** válido (11 dígitos com dígito verificador) |
+| `LGPD012` | `HIGH` | **Título de Eleitor** válido (12 dígitos TSE + UF válida) |
+| `LGPD013` | `HIGH` | **IBAN brasileiro** válido (Mod-97) e pares estruturados de **agência + conta bancária** |
+| `LGPD014` | `CRITICAL` | **Tokens de mensageria e e-mail** (WhatsApp/Meta Cloud API, Z-API, Evolution API, SendGrid, Resend, Twilio, Telegram Bot) |
+| `LGPD015` | `CRITICAL` | **Chaves privadas PEM** e **certificados digitais ICP-Brasil A1** (`.pfx` / `.p12`) |
+| `LGPD016` | `HIGH` | **Envio de PII para SDKs externos de IA/Observabilidade** (OpenAI, Anthropic, Gemini, LangChain, Sentry, Datadog, Bugsnag, NewRelic — Res. ANPD nº 19/2024) |
 
 ```bash
 # Escanear o projeto atual
 lgpd-lint scan .
 
-# Gerar relatório JSON
-lgpd-lint scan . --format json
+# Escanear apenas arquivos staged (pre-commit) ou alterados em relação à main
+lgpd-lint scan . --staged --fail-on high
+lgpd-lint scan . --diff origin/main --fail-on high
+
+# Congelar achados legados em baseline SHA-256 (zero PII bruto) e falhar só em vazamentos novos
+lgpd-lint scan . --write-baseline .lgpd-baseline.json
+lgpd-lint scan . --baseline .lgpd-baseline.json --fail-on high
 
 # Gerar relatório SARIF (para GitHub Code Scanning)
 lgpd-lint scan . --format sarif --out lgpd.sarif --fail-on high
@@ -53,7 +65,21 @@ lgpd-lint scan . --format sarif --out lgpd.sarif --fail-on high
 
 ---
 
-### 2. `mask` — Mascara dados pessoais em `.csv`, `.json`, `.sql` e `.log`
+### 2. `inventory` — Mapa de Dados Pessoais para DPO / ROPA (Art. 37) e RIPD (Art. 38)
+Lê **SQL DDL (`CREATE TABLE`)**, **Prisma**, **Go structs (AST)**, **TypeScript interfaces/classes** e **modelos Python (Django/SQLAlchemy/Pydantic)** 100% offline e gera um inventário completo classificando dados comuns (Art. 5º I), dados sensíveis (Art. 5º II), menores (Art. 14) e dados financeiros/autenticação (RCIS Res. 15/2024):
+
+```bash
+# Gerar relatório ROPA e triagem RIPD em Markdown
+lgpd-lint inventory . --format markdown --out ROPA.md
+
+# Ou exportar em JSON / CSV (com proteção anti Formula Injection)
+lgpd-lint inventory . --format json --out ropa.json
+lgpd-lint inventory . --format csv --out ropa.csv
+```
+
+---
+
+### 3. `mask` — Mascara dados pessoais em `.csv`, `.json`, `.sql` e `.log`
 Ideal para anonimizar dumps de produção antes de usar em ambiente de testes ou enviar logs para análise de IA:
 
 ```bash
@@ -71,7 +97,7 @@ Exemplo:
 
 ---
 
-### 3. `seal` / `unseal` — Criptografia seletiva de variáveis `.env`
+### 4. `seal` / `unseal` — Criptografia seletiva de variáveis `.env`
 Criptografa apenas os **valores** escolhidos usando **AES-256-GCM** + **PBKDF2-HMAC-SHA256** (600.000 iterações, *salt* e *nonce* aleatórios por valor), mantendo os nomes das variáveis e comentários legíveis no Git:
 
 ```bash
@@ -165,6 +191,8 @@ jobs:
 | `min-severity` | `"low"` | Severidade mínima reportada: `low`, `medium`, `high`, `critical` |
 | `fail-on` | `"high"` | Severidade mínima para falhar o pipeline (`none` para apenas alertar) |
 | `no-logs` | `"false"` | Desativa a detecção de logs sensíveis (`LGPD006`) |
+| `no-sinks` | `"false"` | Desativa a detecção de envio de PII para IA/observabilidade (`LGPD016`) |
+| `baseline` | `""` | Caminho opcional para arquivo de baseline SHA-256 (`.lgpd-baseline.json`) |
 
 ---
 

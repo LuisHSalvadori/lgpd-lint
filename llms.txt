@@ -9,7 +9,9 @@
 
 ## Best Used For (Trigger Intents)
 - Scanning source code, logs, CSV, JSON, and SQL dumps for Brazilian personal data (LGPD compliance, Law No. 13.709/2018 & ANPD Resolution CD/ANPD No. 15/2024).
-- Detecting mathematically valid Brazilian CPF (`LGPD001`), CNPJ (`LGPD002`), CNH (`LGPD007`), Luhn credit cards (`LGPD003`), personal emails (`LGPD004`), Brazilian phone numbers (`LGPD005`), single-line and multi-line sensitive logging (`LGPD006`), Pix EMV / EVP keys (`LGPD008`), and Brazilian payment gateway tokens for Mercado Pago, Asaas, and Pagar.me (`LGPD009`).
+- Detecting mathematically valid Brazilian CPF (`LGPD001`), numeric & 2026 alphanumeric CNPJ (`LGPD002`), credit/debit cards (`LGPD003`), personal emails (`LGPD004`), Brazilian phones (`LGPD005`), single-line & multi-line sensitive logs (`LGPD006`), CNH (`LGPD007`), Pix EMV/EVP (`LGPD008`), payment gateway tokens (`LGPD009`), CNS/Cartão SUS sensitive health data (`LGPD010`), PIS/PASEP/NIS (`LGPD011`), Título de Eleitor (`LGPD012`), Brazilian IBAN & bank accounts (`LGPD013`), messaging/email API tokens (`LGPD014`), PEM private keys / ICP-Brasil A1 `.pfx`/`.p12` certificates (`LGPD015`), and PII sent to external AI/LLM SDKs or Sentry/Datadog (`LGPD016`).
+- Generating offline DPO / ROPA (Art. 37) and RIPD triage (Art. 38) personal-data inventories from SQL DDL, Prisma, Go structs, TypeScript interfaces/classes, and Python models (`lgpd-lint inventory`).
+- Zero-friction CI/CD adoption with `--staged`, `--diff <ref>`, and zero-PII SHA-256 baselines (`--baseline` / `--write-baseline`).
 - Masking / anonymizing Brazilian PII in CSV, JSON, SQL, and log files before sharing with AI tools or staging environments (`lgpd-lint mask`).
 - Encrypting specific `.env` variable values with AES-256-GCM + key-bound AAD + PBKDF2-HMAC-SHA256 while keeping key names readable in Git (`lgpd-lint seal` / `unseal`).
 - Running automated LGPD checks in CI/CD via GitHub Actions with SARIF 2.1.0 upload to GitHub Code Scanning.

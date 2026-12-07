@@ -1,0 +1,344 @@
+package detector
+
+import (
+	"regexp"
+	"strconv"
+	"strings"
+)
+
+var (
+	// CNS (Cartão Nacional de Saúde / SUS): 15 digits formatted or continuous
+	cnsFormattedRegex = regexp.MustCompile(`[12789]\d{2}\s\d{4}\s\d{4}\s\d{4}`)
+	cnsRawRegex       = regexp.MustCompile(`[12789]\d{14}`)
+	cnsContextRegex   = regexp.MustCompile(`(?i)\b(cns|sus|cartao_sus|cartão_sus|datasus|prontuario|prontuário|paciente|saude|saúde)\b`)
+
+	// PIS / PASEP / NIS / NIT: unique format XXX.XXXXX.XX-X or 11 digits with local context
+	pisFormattedRegex = regexp.MustCompile(`\d{3}\.\d{5}\.\d{2}-\d`)
+	pisRawRegex       = regexp.MustCompile(`\d{11}`)
+	pisContextRegex   = regexp.MustCompile(`(?i)\b(pis|pasep|nis|nit|esocial|fgts|inss|ctps)\b`)
+
+	// Título de Eleitor: 12 digits formatted (XXXX XXXX XXXX / XXXX.XXXX.XXXX) or raw with local context
+	voterFormattedRegex = regexp.MustCompile(`\d{4}[ .]\d{4}[ .]\d{4}`)
+	voterRawRegex       = regexp.MustCompile(`\d{12}`)
+	voterContextRegex   = regexp.MustCompile(`(?i)\b(titulo|título|eleitor|titulo_eleitor|tse|zona_eleitoral|secao_eleitoral)\b`)
+
+	// Brazilian IBAN: case-insensitive, continuous or space-grouped (4-4-4-4-4-4-4-1 = 29 chars)
+	ibanBRRegex = regexp.MustCompile(`(?i)\bBR\d{2}(?:\s?\d{4}){5}\s?\d{3}[A-Z]\s?[0-9A-Z]\b`)
+
+	// Structured co-occurrence for Brazilian bank account (supports both plain and JSON-quoted keys)
+	bankAgencyRegex  = regexp.MustCompile(`(?i)\b(?:agencia|agência)["']?\s*[:=#]?\s*["']?(\d{4}(?:-[0-9Xx])?)\b["']?`)
+	bankAccountRegex = regexp.MustCompile(`(?i)\b(?:conta|conta_corrente|conta_poupanca|conta_poupança)["']?\s*[:=#]?\s*["']?(\d{4,12}(?:-[0-9Xx])?)\b["']?`)
+)
+
+// hasPrecedingContext checks whether ctxRe appears within maxWindow bytes before pos
+// with no intervening numeric value (e.g. "pis=PIS_NUM cpf=CPF_NUM" will not
+// attach "pis" across the first number to the second number).
+func hasPrecedingContext(line string, pos int, ctxRe *regexp.Regexp, maxWindow int) bool {
+	winStart := pos - maxWindow
+	if winStart < 0 {
+		winStart = 0
+	}
+	window := line[winStart:pos]
+	locs := ctxRe.FindAllStringIndex(window, -1)
+	if len(locs) == 0 {
+		return false
+	}
+	// Check the gap between the closest context keyword and the candidate
+	between := window[locs[len(locs)-1][1]:]
+	for i := 0; i < len(between); i++ {
+		if isDigit(between[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+// IsValidCNS validates a 15-digit Brazilian Cartão Nacional de Saúde (SUS)
+// using the official DATASUS modulo-11 algorithm.
+func IsValidCNS(raw string) bool {
+	digits := onlyDigits(raw)
+	if len(digits) != 15 || allSameDigit(digits) {
+		return false
+	}
+
+	first := digits[0]
+	switch first {
+	case '1', '2':
+		// Definitive CNS derived from 11-digit PIS base:
+		// Compute base weighted sum over digits[0..10] with weights 15..5.
+		baseSum := 0
+		for i := 0; i < 11; i++ {
+			baseSum += int(digits[i]-'0') * (15 - i)
+		}
+		dv := 11 - (baseSum % 11)
+		if dv == 11 {
+			dv = 0
+		}
+		mid := digits[11:14]
+		if dv == 10 {
+			// Official DATASUS rule: only when dv == 10 is mid "001" permitted
+			if mid != "001" {
+				return false
+			}
+			dv = 11 - ((baseSum + 2) % 11)
+		} else {
+			if mid != "000" {
+				return false
+			}
+		}
+		return dv == int(digits[14]-'0')
+	case '7', '8', '9':
+		// Provisional CNS: sum(d[i]*(15-i)) % 11 == 0
+		sum := 0
+		for i := 0; i < 15; i++ {
+			sum += int(digits[i]-'0') * (15 - i)
+		}
+		return sum%11 == 0
+	default:
+		return false
+	}
+}
+
+// FindCNS returns valid Brazilian CNS (SUS) matches on a line.
+func FindCNS(line string) []RawMatch {
+	var matches []RawMatch
+	seen := map[int]bool{}
+
+	for _, loc := range cnsFormattedRegex.FindAllStringIndex(line, -1) {
+		if hasDigitBoundary(line, loc[0], loc[1]) && IsValidCNS(line[loc[0]:loc[1]]) {
+			seen[loc[0]] = true
+			matches = append(matches, RawMatch{Start: loc[0], End: loc[1], Value: line[loc[0]:loc[1]]})
+		}
+	}
+
+	if cnsContextRegex.MatchString(line) {
+		for _, loc := range cnsRawRegex.FindAllStringIndex(line, -1) {
+			if !seen[loc[0]] && hasDigitBoundary(line, loc[0], loc[1]) && hasPrecedingContext(line, loc[0], cnsContextRegex, 40) && IsValidCNS(line[loc[0]:loc[1]]) {
+				seen[loc[0]] = true
+				matches = append(matches, RawMatch{Start: loc[0], End: loc[1], Value: line[loc[0]:loc[1]]})
+			}
+		}
+	}
+	return matches
+}
+
+// IsValidPIS validates an 11-digit Brazilian PIS/PASEP/NIS/NIT number.
+func IsValidPIS(raw string) bool {
+	digits := onlyDigits(raw)
+	if len(digits) != 11 || allSameDigit(digits) {
+		return false
+	}
+	weights := [10]int{3, 2, 9, 8, 7, 6, 5, 4, 3, 2}
+	sum := 0
+	for i := 0; i < 10; i++ {
+		sum += int(digits[i]-'0') * weights[i]
+	}
+	dv := 11 - (sum % 11)
+	if dv >= 10 {
+		dv = 0
+	}
+	return dv == int(digits[10]-'0')
+}
+
+// FindPIS returns valid PIS/PASEP/NIS matches (unique mask or with preceding local context).
+func FindPIS(line string) []RawMatch {
+	var matches []RawMatch
+	seen := map[int]bool{}
+
+	for _, loc := range pisFormattedRegex.FindAllStringIndex(line, -1) {
+		if hasDigitBoundary(line, loc[0], loc[1]) && IsValidPIS(line[loc[0]:loc[1]]) {
+			seen[loc[0]] = true
+			matches = append(matches, RawMatch{Start: loc[0], End: loc[1], Value: line[loc[0]:loc[1]]})
+		}
+	}
+
+	if pisContextRegex.MatchString(line) {
+		for _, loc := range pisRawRegex.FindAllStringIndex(line, -1) {
+			if !seen[loc[0]] && hasDigitBoundary(line, loc[0], loc[1]) && hasPrecedingContext(line, loc[0], pisContextRegex, 24) && IsValidPIS(line[loc[0]:loc[1]]) {
+				seen[loc[0]] = true
+				matches = append(matches, RawMatch{Start: loc[0], End: loc[1], Value: line[loc[0]:loc[1]]})
+			}
+		}
+	}
+	return matches
+}
+
+// IsValidVoterID validates a 12-digit Brazilian Título de Eleitor using the official TSE algorithm,
+// including valid UF codes (01..28) and the SP (01) / MG (02) zero-remainder exception.
+func IsValidVoterID(raw string) bool {
+	digits := onlyDigits(raw)
+	if len(digits) != 12 || allSameDigit(digits) {
+		return false
+	}
+
+	uf, err := strconv.Atoi(digits[8:10])
+	if err != nil || uf < 1 || uf > 28 {
+		return false
+	}
+
+	sum1 := 0
+	for i := 0; i < 8; i++ {
+		sum1 += int(digits[i]-'0') * (i + 2)
+	}
+	dv1 := sum1 % 11
+	if dv1 == 10 {
+		dv1 = 0
+	} else if dv1 == 0 && (uf == 1 || uf == 2) {
+		dv1 = 1
+	}
+	if dv1 != int(digits[10]-'0') {
+		return false
+	}
+
+	sum2 := int(digits[8]-'0')*7 + int(digits[9]-'0')*8 + dv1*9
+	dv2 := sum2 % 11
+	if dv2 == 10 {
+		dv2 = 0
+	} else if dv2 == 0 && (uf == 1 || uf == 2) {
+		dv2 = 1
+	}
+	return dv2 == int(digits[11]-'0')
+}
+
+// FindVoterIDs returns valid Brazilian Título de Eleitor matches on a line.
+func FindVoterIDs(line string) []RawMatch {
+	var matches []RawMatch
+	seen := map[int]bool{}
+
+	for _, loc := range voterFormattedRegex.FindAllStringIndex(line, -1) {
+		if hasDigitBoundary(line, loc[0], loc[1]) && IsValidVoterID(line[loc[0]:loc[1]]) {
+			seen[loc[0]] = true
+			matches = append(matches, RawMatch{Start: loc[0], End: loc[1], Value: line[loc[0]:loc[1]]})
+		}
+	}
+
+	if voterContextRegex.MatchString(line) {
+		for _, loc := range voterRawRegex.FindAllStringIndex(line, -1) {
+			if !seen[loc[0]] && hasDigitBoundary(line, loc[0], loc[1]) && hasPrecedingContext(line, loc[0], voterContextRegex, 32) && IsValidVoterID(line[loc[0]:loc[1]]) {
+				seen[loc[0]] = true
+				matches = append(matches, RawMatch{Start: loc[0], End: loc[1], Value: line[loc[0]:loc[1]]})
+			}
+		}
+	}
+	return matches
+}
+
+// IsValidBrazilianIBAN validates a 29-character Brazilian IBAN using ISO 13616 / ISO 7064 Mod-97-10.
+func IsValidBrazilianIBAN(raw string) bool {
+	s := strings.ToUpper(strings.ReplaceAll(raw, " ", ""))
+	if len(s) != 29 || !strings.HasPrefix(s, "BR") {
+		return false
+	}
+	// ISO 13616 forbids check digits 00, 01, and 99
+	check, err := strconv.Atoi(s[2:4])
+	if err != nil || check < 2 || check > 98 {
+		return false
+	}
+	rearranged := s[4:] + s[:4]
+	rem := 0
+	for i := 0; i < len(rearranged); i++ {
+		c := rearranged[i]
+		if c >= '0' && c <= '9' {
+			rem = (rem*10 + int(c-'0')) % 97
+		} else if c >= 'A' && c <= 'Z' {
+			val := int(c-'A') + 10
+			rem = (rem*100 + val) % 97
+		} else {
+			return false
+		}
+	}
+	return rem == 1
+}
+
+// FindBankAccounts detects valid Brazilian IBANs and structured agency+account pairs.
+// For agency+account co-occurrence, it emits only the account number span (never spanning
+// intervening unrelated PII like CPFs or emails between agencia and conta).
+func FindBankAccounts(line string) []RawMatch {
+	var matches []RawMatch
+
+	for _, loc := range ibanBRRegex.FindAllStringIndex(line, -1) {
+		candidate := line[loc[0]:loc[1]]
+		if IsValidBrazilianIBAN(candidate) {
+			matches = append(matches, RawMatch{
+				Start: loc[0],
+				End:   loc[1],
+				Value: candidate,
+				Note:  "IBAN Brasileiro",
+			})
+		}
+	}
+
+	agLocs := bankAgencyRegex.FindAllStringSubmatchIndex(line, -1)
+	acLocs := bankAccountRegex.FindAllStringSubmatchIndex(line, -1)
+	if len(agLocs) > 0 && len(acLocs) > 0 {
+		for _, ac := range acLocs {
+			if len(ac) < 4 || ac[2] < 0 || ac[3] < 0 {
+				continue
+			}
+			// Require a nearby agency within 160 bytes so unrelated records on huge lines don't pair
+			nearby := false
+			for _, ag := range agLocs {
+				dist := ac[0] - ag[1]
+				if dist < 0 {
+					dist = ag[0] - ac[1]
+				}
+				if dist <= 160 {
+					nearby = true
+					break
+				}
+			}
+			if nearby {
+				matches = append(matches, RawMatch{
+					Start: ac[2],
+					End:   ac[3],
+					Value: line[ac[2]:ac[3]],
+					Note:  "Agência e Conta Bancária",
+				})
+			}
+		}
+	}
+
+	return matches
+}
+
+// FindBankAccountFieldSpans returns the numeric value spans of both agency and account
+// whenever they co-occur nearby on a line (used by mask.go to redact both values cleanly).
+func FindBankAccountFieldSpans(line string) []RawMatch {
+	agLocs := bankAgencyRegex.FindAllStringSubmatchIndex(line, -1)
+	acLocs := bankAccountRegex.FindAllStringSubmatchIndex(line, -1)
+	if len(agLocs) == 0 || len(acLocs) == 0 {
+		return nil
+	}
+
+	var out []RawMatch
+	usedAg := map[int]bool{}
+	for _, ac := range acLocs {
+		if len(ac) < 4 || ac[2] < 0 || ac[3] < 0 {
+			continue
+		}
+		matchedAg := -1
+		bestDist := 161
+		for idx, ag := range agLocs {
+			if len(ag) < 4 || ag[2] < 0 || ag[3] < 0 {
+				continue
+			}
+			dist := ac[0] - ag[1]
+			if dist < 0 {
+				dist = ag[0] - ac[1]
+			}
+			if dist <= 160 && dist < bestDist {
+				bestDist = dist
+				matchedAg = idx
+			}
+		}
+		if matchedAg >= 0 {
+			if !usedAg[matchedAg] {
+				usedAg[matchedAg] = true
+				ag := agLocs[matchedAg]
+				out = append(out, RawMatch{Start: ag[2], End: ag[3], Value: line[ag[2]:ag[3]], Note: "agencia"})
+			}
+			out = append(out, RawMatch{Start: ac[2], End: ac[3], Value: line[ac[2]:ac[3]], Note: "conta"})
+		}
+	}
+	return out
+}

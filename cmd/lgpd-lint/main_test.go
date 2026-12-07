@@ -143,3 +143,74 @@ func TestCLISecurityAndUXRegressions(t *testing.T) {
 		t.Fatalf("expected LGPD001 in output for -clientes.csv, got:\n%s", stdout.String())
 	}
 }
+
+func TestCLIInventoryAndBaselineFlow(t *testing.T) {
+	dir := t.TempDir()
+
+	// 1. Inventory CLI test (Markdown + JSON + CSV)
+	sqlFile := filepath.Join(dir, "schema.sql")
+	if err := os.WriteFile(sqlFile, []byte("CREATE TABLE users (\n  cpf VARCHAR(11),\n  cns VARCHAR(15)\n);\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mdOut := filepath.Join(dir, "ROPA.md")
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"inventory", dir, "--format", "markdown", "--out", mdOut}, strings.NewReader(""), &stdout, &stderr); code != 0 {
+		t.Fatalf("inventory failed: code=%d stderr=%s", code, stderr.String())
+	}
+	mdBytes, err := os.ReadFile(mdOut)
+	if err != nil || !strings.Contains(string(mdBytes), "ROPA (Art. 37 LGPD)") {
+		t.Fatalf("unexpected ROPA.md content: err=%v content=%s", err, string(mdBytes))
+	}
+
+	// 2. Baseline write + filter flow
+	leakFile := filepath.Join(dir, "legacy.csv")
+	if err := os.WriteFile(leakFile, []byte("Ana,529.982.247-25\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	baseFile := filepath.Join(dir, ".lgpd-baseline.json")
+
+	stdout.Reset()
+	stderr.Reset()
+	if code := run([]string{"scan", dir, "--write-baseline", baseFile}, strings.NewReader(""), &stdout, &stderr); code != 0 {
+		t.Fatalf("write-baseline failed: code=%d stderr=%s", code, stderr.String())
+	}
+
+	// With baseline, legacy finding is silenced -> exit code 0!
+	stdout.Reset()
+	stderr.Reset()
+	if code := run([]string{"scan", dir, "--baseline", baseFile, "--fail-on", "high"}, strings.NewReader(""), &stdout, &stderr); code != 0 {
+		t.Fatalf("expected exit code 0 with baseline silencing legacy finding, got %d (stderr: %s)", code, stderr.String())
+	}
+
+	// Add a NEW leak -> exit code 1!
+	if err := os.WriteFile(filepath.Join(dir, "new_leak.csv"), []byte("Bob,111.444.777-35\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if code := run([]string{"scan", dir, "--baseline", baseFile, "--fail-on", "high"}, strings.NewReader(""), &stdout, &stderr); code != 1 {
+		t.Fatalf("expected exit code 1 for NEW finding not in baseline, got %d", code)
+	}
+
+	// Dangling value flag at end must fail with code 2 and NOT create a file named "--"
+	stdout.Reset()
+	stderr.Reset()
+	if code := run([]string{"scan", dir, "--out"}, strings.NewReader(""), &stdout, &stderr); code != 2 {
+		t.Fatalf("expected exit code 2 for dangling --out flag, got %d", code)
+	}
+	if _, err := os.Stat("--"); err == nil {
+		_ = os.Remove("--")
+		t.Fatal("dangling --out flag created stray file named '--'")
+	}
+
+	// Multiple positional file arguments must all be scanned (pre-commit compatibility)
+	f1 := filepath.Join(dir, "clean.txt")
+	f2 := filepath.Join(dir, "dirty.txt")
+	_ = os.WriteFile(f1, []byte("hello world\n"), 0o600)
+	_ = os.WriteFile(f2, []byte("529.982.247-25\n"), 0o600)
+	stdout.Reset()
+	stderr.Reset()
+	if code := run([]string{"scan", "--fail-on", "high", f1, f2}, strings.NewReader(""), &stdout, &stderr); code != 1 {
+		t.Fatalf("expected exit code 1 scanning multiple positional args (f1 clean, f2 dirty), got %d", code)
+	}
+}

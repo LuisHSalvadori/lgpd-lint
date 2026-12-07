@@ -41,15 +41,27 @@ LGPD_LINT_KEY="<master-key>" lgpd-lint seal .env --keys DB_PASSWORD --out .env.s
 LGPD_LINT_KEY="<master-key>" lgpd-lint unseal .env.sealed --out .env
 ```
 
-## Built-in Rules (LGPD Law No. 13.709/2018 & ANPD Resolution No. 15/2024)
+## Built-in Rules (LGPD Law No. 13.709/2018, IN RFB 2.229/2024 & ANPD Resolution No. 15/2024)
 - `LGPD001` (HIGH): Valid Brazilian CPF (modulo-11 check digits)
-- `LGPD002` (MEDIUM): Valid Brazilian CNPJ (official check digits)
-- `LGPD003` (CRITICAL): Valid credit card number (Luhn checksum)
+- `LGPD002` (MEDIUM): Valid Brazilian CNPJ — numeric & 2026 alphanumeric
+- `LGPD003` (CRITICAL): Valid credit/debit card number (IIN/BIN + Luhn)
 - `LGPD004` (LOW): Personal email address exposed
 - `LGPD005` (LOW): Brazilian phone number exposed
 - `LGPD006` (HIGH): Sensitive data logging (single-line & multi-line)
 - `LGPD007` (HIGH): Valid Brazilian CNH (SENATRAN check digits in context)
 - `LGPD008` (MEDIUM): Pix EMV Copia-e-Cola payload or Pix EVP UUID key
-- `LGPD009` (CRITICAL): Brazilian payment gateway token (Mercado Pago, Asaas, Pagar.me)
+- `LGPD009` (CRITICAL): Payment gateway token (Stripe, Mercado Pago, Asaas, Pagar.me, PayPal, NuPay, Efí, AbacatePay, PagBank, OpenPix, Square, Adyen, Braintree, Stone, Cielo, Rede, Hotmart, Kiwify)
+- `LGPD010` (CRITICAL): Valid Brazilian CNS / Cartão SUS (sensitive health data, Art. 5º II)
+- `LGPD011` (HIGH): Valid PIS / PASEP / NIS / NIT
+- `LGPD012` (HIGH): Valid Brazilian Título de Eleitor (TSE checksum)
+- `LGPD013` (HIGH): Valid Brazilian IBAN (Mod-97) & bank agency + account
+- `LGPD014` (CRITICAL): Messaging/email API token (WhatsApp/Meta, Z-API, Evolution API, SendGrid, Resend, Twilio, Telegram)
+- `LGPD015` (CRITICAL): PEM private keys & ICP-Brasil A1 certificates (`.pfx`/`.p12`)
+- `LGPD016` (HIGH): Sensitive data sent to external AI/LLM SDKs (OpenAI, Anthropic, Gemini, LangChain) or observability/error trackers (Sentry, Datadog, Bugsnag, NewRelic)
+
+### 4. Generate a DPO / ROPA (Art. 37) & RIPD (Art. 38) Data Inventory
+```bash
+lgpd-lint inventory . --format markdown --out ROPA.md
+```
 
 > **Disclaimer:** Free MIT open-source technical tool provided "AS IS" with no warranty or liability. Does not replace legal counsel or a DPO.

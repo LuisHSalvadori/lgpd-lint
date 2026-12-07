@@ -121,3 +121,27 @@ func TestIgnoreUTF8RootAnchorAndDirWithoutSlash(t *testing.T) {
 		t.Fatal("expected dir rule without trailing slash to ignore child file even when negation exists")
 	}
 }
+
+func TestScanDetectsPFXAndSkipsLockfiles(t *testing.T) {
+	dir := t.TempDir()
+
+	// Binary .pfx certificate with null bytes must still be flagged as LGPD015
+	if err := os.WriteFile(filepath.Join(dir, "empresa_a1.pfx"), []byte{0x30, 0x82, 0x00, 0x01}, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Lockfiles and minified JS must be skipped by default
+	if err := os.WriteFile(filepath.Join(dir, "package-lock.json"), []byte("529.982.247-25"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "bundle.min.js"), []byte("529.982.247-25"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := ScanPath(dir, detector.DefaultOptions())
+	if err != nil {
+		t.Fatalf("ScanPath failed: %v", err)
+	}
+	if len(res.Findings) != 1 || res.Findings[0].RuleID != "LGPD015" {
+		t.Fatalf("expected only 1 LGPD015 finding for .pfx, got: %+v", res.Findings)
+	}
+}
