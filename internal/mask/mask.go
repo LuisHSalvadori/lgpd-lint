@@ -381,7 +381,7 @@ func maskEmail(v string) string {
 func maskPhone(v string) string {
 	idx := strings.LastIndex(v, "-")
 	if idx == -1 {
-		// E.164 format without hyphen (e.g. +5511987654321): mask all digits except last 4
+		// E.164 format without hyphen (e.g. +55119XXXXXXXX): mask all digits except last 4
 		digitsTotal := 0
 		for i := 0; i < len(v); i++ {
 			if v[i] >= '0' && v[i] <= '9' {

@@ -410,15 +410,11 @@ func (s *Server) resolveWorkspacePath(rawPath string) (string, error) {
 	}
 	absTarget = filepath.Clean(absTarget)
 
-	if !isPathWithinRoot(absRoot, absTarget) {
-		return "", fmt.Errorf("access denied: path %q escapes workspace root", rawPath)
-	}
-
-	// Resolve symlinks where the path (or its nearest existing ancestor) exists on disk
+	// Resolve symlinks (and Windows 8.3 short paths / macOS /var -> /private/var)
+	// on target or its nearest existing ancestor before comparing against absRoot.
+	resolvedTarget := absTarget
 	if evalTarget, evalErr := filepath.EvalSymlinks(absTarget); evalErr == nil {
-		if !isPathWithinRoot(absRoot, filepath.Clean(evalTarget)) {
-			return "", fmt.Errorf("access denied: path %q escapes workspace root via symlink", rawPath)
-		}
+		resolvedTarget = filepath.Clean(evalTarget)
 	} else {
 		cur := absTarget
 		var tail []string
@@ -430,16 +426,17 @@ func (s *Server) resolveWorkspacePath(rawPath string) (string, error) {
 			}
 			cur = parent
 			if evalParent, pErr := filepath.EvalSymlinks(cur); pErr == nil {
-				resolved := filepath.Clean(filepath.Join(append([]string{evalParent}, tail...)...))
-				if !isPathWithinRoot(absRoot, resolved) {
-					return "", fmt.Errorf("access denied: path %q escapes workspace root via symlink", rawPath)
-				}
+				resolvedTarget = filepath.Clean(filepath.Join(append([]string{evalParent}, tail...)...))
 				break
 			}
 		}
 	}
 
-	return absTarget, nil
+	if !isPathWithinRoot(absRoot, resolvedTarget) {
+		return "", fmt.Errorf("access denied: path %q escapes workspace root", rawPath)
+	}
+
+	return resolvedTarget, nil
 }
 
 func isPathWithinRoot(absRoot, absTarget string) bool {
