@@ -1,6 +1,7 @@
 package inventory
 
 import (
+	"path/filepath"
 	"regexp"
 	"strings"
 )
@@ -25,7 +26,7 @@ var externalTrackerRules = []trackerRule{
 		article:               "LGPD Art. 7º, I, Art. 33 e Res. CD/ANPD nº 19/2024",
 		risk:                  RiskMedium,
 		action:                "Exigir consentimento prévio (banner de cookies / Consent Mode v2), documentar transferência EUA (Art. 33) e listar na Política de Privacidade.",
-		pattern:               regexp.MustCompile(`(?i)(?:googletagmanager\.com/gtag|google-analytics\.com/(?:analytics|g/collect|ga\.js)|\bgtag\s*\(\s*['"](?:config|event|js)['"]|<GoogleAnalytics\b|@next/third-parties/google)`),
+		pattern:               regexp.MustCompile(`(?i)(?:googletagmanager\.com/gtag|google-analytics\.com/(?:analytics|g/collect|ga\.js)|\bgtag\s*\(\s*['"](?:config|event|js)['"]|<GoogleAnalytics\b|\b(?:GoogleAnalytics|sendGAEvent)\b[^;\n]*@next/third-parties/google|\bsendGAEvent\s*\()`),
 	},
 	{
 		provider:              "Google Tag Manager (GTM)",
@@ -186,7 +187,7 @@ var externalTrackerRules = []trackerRule{
 		article:               "LGPD Art. 6º, VI (Transparência) e Art. 33",
 		risk:                  RiskLow,
 		action:                "Documentar na Política de Privacidade como analytics agregado/privacy-first e verificar se usa nuvem ou self-host.",
-		pattern:               regexp.MustCompile(`(?i)analytics\.umami\.is`),
+		pattern:               regexp.MustCompile(`(?i)(?:analytics|cloud)\.umami\.is`),
 	},
 	{
 		provider:              "Vercel Analytics",
@@ -216,7 +217,7 @@ var externalTrackerRules = []trackerRule{
 		article:               "LGPD Art. 7º, I/V e Art. 33",
 		risk:                  RiskMedium,
 		action:                "Formalizar DPA, exigir consentimento para cookies de marketing e documentar transferência internacional (EUA).",
-		pattern:               regexp.MustCompile(`(?i)js\.hs-scripts\.com`),
+		pattern:               regexp.MustCompile(`(?i)js(?:-[a-z0-9]+)?\.hs-scripts\.com`),
 	},
 	{
 		provider:              "Crisp Chat",
@@ -242,6 +243,19 @@ var externalTrackerRules = []trackerRule{
 
 const trackerMaxLineBytes = 16384
 
+func isMarkupTrackerExt(ext string) bool {
+	switch ext {
+	case ".html", ".htm", ".vue", ".svelte", ".astro":
+		return true
+	default:
+		return false
+	}
+}
+
+func isJSXTrackerExt(ext string) bool {
+	return ext == ".tsx" || ext == ".jsx"
+}
+
 func parseExternalTrackers(displayPath string, src []byte) []ExternalTracker {
 	var out []ExternalTracker
 	seen := make(map[string]bool)
@@ -249,12 +263,15 @@ func parseExternalTrackers(displayPath string, src []byte) []ExternalTracker {
 	lineNum := 0
 	inCBlock := false
 	inHTMLComment := false
+	ext := strings.ToLower(filepath.Ext(displayPath))
+	isMarkup := isMarkupTrackerExt(ext)
+	isJSX := isJSXTrackerExt(ext)
 
 	for sc.Scan() {
 		lineNum++
 		line := strings.TrimPrefix(sc.Text(), "\uFEFF")
 		ignored := strings.Contains(line, "lgpd-lint:ignore")
-		clean := stripWebComments(line, &inCBlock, &inHTMLComment)
+		clean := stripWebComments(line, &inCBlock, &inHTMLComment, isMarkup, isJSX)
 		if len(line) > trackerMaxLineBytes || ignored || strings.TrimSpace(clean) == "" {
 			continue
 		}
@@ -282,9 +299,15 @@ func parseExternalTrackers(displayPath string, src []byte) []ExternalTracker {
 	return out
 }
 
+func isASCIIWordChar(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')
+}
+
 // stripWebComments removes JS/TS (// and /* ... */), JSX ({/* ... */}), and HTML (<!-- ... -->)
 // comments while preserving quoted string literals (including "https://...").
-func stripWebComments(line string, inCBlock, inHTMLComment *bool) string {
+// HTML <!-- comments are enabled for markup extensions (and unquoted in JSX/TSX),
+// never inside pure JS/TS strings like '<!--'. JSX apostrophes like "Don't" do not disable {/* ... */}.
+func stripWebComments(line string, inCBlock, inHTMLComment *bool, isMarkup, isJSX bool) string {
 	var b strings.Builder
 	b.Grow(len(line))
 	inSingle, inDouble, inBacktick := false, false, false
@@ -319,6 +342,12 @@ func stripWebComments(line string, inCBlock, inHTMLComment *bool) string {
 			continue
 		}
 		if c == '\'' && !inDouble && !inBacktick {
+			// In JSX/markup text nodes, ignore contractions/possessive apostrophes (e.g. "Don't", "Users'")
+			// when not already inside a single-quoted string so JSX {/* ... */} stripping is not disabled.
+			if !inSingle && (isJSX || isMarkup) && i > 0 && isASCIIWordChar(line[i-1]) {
+				b.WriteByte(c)
+				continue
+			}
 			inSingle = !inSingle
 			b.WriteByte(c)
 			continue
@@ -334,11 +363,14 @@ func stripWebComments(line string, inCBlock, inHTMLComment *bool) string {
 			continue
 		}
 
-		// Recognize HTML comments (<!--) even if a plain-text apostrophe ("Don't") appeared earlier on the line
-		if !inDouble && !inBacktick && c == '<' && i+3 < len(line) && line[i+1] == '!' && line[i+2] == '-' && line[i+3] == '-' {
-			*inHTMLComment = true
-			i += 3
-			continue
+		// HTML comments (<!--): on markup files allow even after prose apostrophes; on JSX only outside quotes;
+		// disabled on pure JS/TS so strings like const start = '<!--' never blind the file.
+		if c == '<' && i+3 < len(line) && line[i+1] == '!' && line[i+2] == '-' && line[i+3] == '-' {
+			if (isMarkup && !inDouble && !inBacktick) || (isJSX && !inSingle && !inDouble && !inBacktick) {
+				*inHTMLComment = true
+				i += 3
+				continue
+			}
 		}
 
 		if !inSingle && !inDouble && !inBacktick {

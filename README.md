@@ -35,7 +35,7 @@ Recursively scans repositories (skipping `.git`, `node_modules`, binaries, and `
 | `LGPD012` | `HIGH` | Valid Brazilian **Título de Eleitor** (12 digits, TSE checksum & UF validation) |
 | `LGPD013` | `HIGH` | Valid **Brazilian IBAN** (29 chars, Mod-97) & structured **bank agency + account** pairs |
 | `LGPD014` | `CRITICAL` | Exposed **messaging & email API tokens** (WhatsApp/Meta Cloud API, Z-API, Evolution API, SendGrid, Resend, Twilio, Telegram Bot) |
-| `LGPD015` | `CRITICAL` | Exposed **PEM private keys** & **ICP-Brasil A1 digital certificates** (`.pfx` / `.p12`) |
+| `LGPD015` | `CRITICAL` | Exposed **PEM/PGP private keys** & **ICP-Brasil A1 digital certificates** (`.pfx` / `.p12`) |
 | `LGPD016` | `HIGH` | **External AI / Observability PII Sinks** (OpenAI, Anthropic, Gemini, LangChain, Sentry, Datadog, Bugsnag, NewRelic — Res. ANPD nº 19/2024) |
 
 ```bash

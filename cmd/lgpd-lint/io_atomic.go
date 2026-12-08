@@ -70,7 +70,11 @@ func atomicWriteFile(dest string, data []byte, perm os.FileMode) error {
 	}
 
 	dir := filepath.Dir(dest)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	dirPerm := os.FileMode(0o700)
+	if perm&0o044 != 0 {
+		dirPerm = 0o755
+	}
+	if err := os.MkdirAll(dir, dirPerm); err != nil {
 		return err
 	}
 	tmp, err := os.CreateTemp(dir, ".lgpd-lint-tmp-*")

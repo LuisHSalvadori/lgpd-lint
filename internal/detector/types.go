@@ -205,7 +205,7 @@ var Rules = []Rule{
 		Name:             "Chave Privada ou Certificado Digital A1 Exposto",
 		Severity:         SeverityCritical,
 		SecuritySeverity: "9.8",
-		Description:      "Chave privada PEM ou arquivo de certificado digital ICP-Brasil A1 (.pfx/.p12) exposto no repositório.",
+		Description:      "Chave privada PEM/PGP ou arquivo de certificado digital ICP-Brasil A1 (.pfx/.p12) exposto no repositório.",
 		Article:          "LGPD Art. 46 e Resolução CD/ANPD nº 15/2024",
 	},
 	{

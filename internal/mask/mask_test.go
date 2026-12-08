@@ -49,3 +49,72 @@ func TestMaskV11Types(t *testing.T) {
 		t.Fatalf("expected all bank records masked, got stats=%+v out=%s", multiBankSt, multiBankOut)
 	}
 }
+
+func TestMaskAuditRegressions(t *testing.T) {
+	// 1. [H4] PGP private key block must be fully masked
+	pgp := strings.Join([]string{
+		"-----BEGIN PGP PRIVATE KEY BLOCK-----",
+		"Version: GnuPG v2",
+		"",
+		"lQOYBGP1234567890abcdefABCDEF+/==",
+		"=AbCd",
+		"-----END PGP PRIVATE KEY BLOCK-----",
+		"after=ok",
+	}, "\n")
+	gotPGP, stPGP := Text(pgp)
+	if stPGP.Secrets != 1 {
+		t.Fatalf("expected 1 masked PGP secret, got %+v", stPGP)
+	}
+	if strings.Contains(gotPGP, "lQOYBGP") || strings.Contains(gotPGP, "BEGIN PGP") || strings.Contains(gotPGP, "END PGP") {
+		t.Fatalf("PGP private key leaked: %q", gotPGP)
+	}
+	if !strings.Contains(gotPGP, "[REDACTED_PRIVATE_KEY]") || !strings.Contains(gotPGP, "after=ok") {
+		t.Fatalf("unexpected PGP masked output: %q", gotPGP)
+	}
+
+	// 2. [H5] Inline single-line PEM inside JSON must preserve surrounding JSON structure
+	inlineJSON := `{"id":1,"key":"-----BEGIN RSA PRIVATE KEY-----\nMIIEpAIBAAKCAQEA\n-----END RSA PRIVATE KEY-----","ok":true}`
+	gotJSON, stJSON := Text(inlineJSON)
+	if stJSON.Secrets != 1 {
+		t.Fatalf("expected 1 inline PEM secret, got %+v", stJSON)
+	}
+	wantJSON := `{"id":1,"key":"[REDACTED_PRIVATE_KEY]","ok":true}`
+	if gotJSON != wantJSON {
+		t.Fatalf("inline PEM damaged JSON:\n got: %s\nwant: %s", gotJSON, wantJSON)
+	}
+
+	// 3. [H5] Unclosed PEM BEGIN in log line must NOT wipe remainder of file
+	unclosedLog := strings.Join([]string{
+		"line 1: startup",
+		"line 2: error parsing -----BEGIN RSA PRIVATE KEY----- header",
+		"line 3: user cpf=529.982.247-25",
+		"line 4: shutdown",
+	}, "\n")
+	gotLog, stLog := Text(unclosedLog)
+	if stLog.Secrets != 1 || stLog.CPFs != 1 {
+		t.Fatalf("expected 1 secret header + 1 CPF masked, got %+v", stLog)
+	}
+	if !strings.Contains(gotLog, "line 3: user cpf=***.***.***-**") || !strings.Contains(gotLog, "line 4: shutdown") {
+		t.Fatalf("unclosed PEM header wiped subsequent lines: %q", gotLog)
+	}
+
+	// 4. [H6] Full Pix EMV payload with spaces must NOT leak recipient name or city
+	pixLine := "pix=00020126580014br.gov.bcb.pix0136123e4567-e89b-12d3-a456-4266141740005204000053039865802BR5913JOAO DA SILVA6009SAO PAULO62070503***6304ABCD"
+	gotPix, stPix := Text(pixLine)
+	if stPix.Pix != 1 || gotPix != "pix=[REDACTED_PIX]" {
+		t.Fatalf("expected full Pix EMV masked without leaking name/city, got stats=%+v out=%q", stPix, gotPix)
+	}
+
+	// 5. [L] CRLF preservation + git@ not masked + float not masked
+	crlfInput := "remote=git@github.com:org/repo.git\r\nlat=-111.44477735\r\ntel=+5511987654321\r\n"
+	gotCRLF, stCRLF := Text(crlfInput)
+	if stCRLF.Emails != 0 || stCRLF.CPFs != 0 || stCRLF.Phones != 1 {
+		t.Fatalf("unexpected stats for git@/float/E.164: %+v out=%q", stCRLF, gotCRLF)
+	}
+	if !strings.Contains(gotCRLF, "git@github.com:org/repo.git\r\n") || !strings.Contains(gotCRLF, "-111.44477735\r\n") {
+		t.Fatalf("CRLF or non-PII content corrupted: %q", gotCRLF)
+	}
+	if strings.Contains(gotCRLF, "98765") {
+		t.Fatalf("E.164 phone not masked: %q", gotCRLF)
+	}
+}

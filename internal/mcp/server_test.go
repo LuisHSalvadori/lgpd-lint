@@ -134,7 +134,7 @@ const ga = "https://www.googletagmanager.com/gtag/js?id=G-ABC1234567";
 
 	stream := string(scanReq) + "\n" + string(invReq) + "\n" + string(maskReq) + "\n" + string(rulesReq) + "\n" + string(badToolReq) + "\n"
 	var out bytes.Buffer
-	srv := &Server{Version: "1.4.0"}
+	srv := &Server{Version: "1.4.0", RootDir: dir}
 	if err := srv.Serve(strings.NewReader(stream), &out); err != nil {
 		t.Fatalf("Serve failed: %v", err)
 	}
@@ -170,5 +170,111 @@ const ga = "https://www.googletagmanager.com/gtag/js?id=G-ABC1234567";
 	// 5. unknown tool must set isError: true
 	if !strings.Contains(lines[4], `"isError":true`) {
 		t.Errorf("expected isError:true for unknown tool, got: %s", lines[4])
+	}
+}
+
+func TestMCPWorkspaceRootConfinement(t *testing.T) {
+	parent := t.TempDir()
+	workspace := filepath.Join(parent, "workspace")
+	outside := filepath.Join(parent, "outside")
+	if err := os.MkdirAll(workspace, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(outside, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	outsideFile := filepath.Join(outside, "secret.txt")
+	if err := os.WriteFile(outsideFile, []byte("529.982.247-25\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	insideFile := filepath.Join(workspace, "app.txt")
+	if err := os.WriteFile(insideFile, []byte("529.982.247-25\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	makeCall := func(id int, tool string, args map[string]any) string {
+		b, _ := json.Marshal(map[string]any{
+			"jsonrpc": "2.0",
+			"id":      id,
+			"method":  "tools/call",
+			"params": map[string]any{
+				"name":      tool,
+				"arguments": args,
+			},
+		})
+		return string(b)
+	}
+
+	stream := strings.Join([]string{
+		makeCall(1, "lgpd_scan", map[string]any{"path": "../outside"}),
+		makeCall(2, "lgpd_scan", map[string]any{"path": outsideFile}),
+		makeCall(3, "lgpd_scan", map[string]any{"path": ".", "baseline": "../outside/base.json"}),
+		makeCall(4, "lgpd_inventory", map[string]any{"path": "../outside"}),
+		makeCall(5, "lgpd_scan", map[string]any{"path": "."}),
+	}, "\n") + "\n"
+
+	var out bytes.Buffer
+	srv := &Server{Version: "1.4.2", RootDir: workspace}
+	if err := srv.Serve(strings.NewReader(stream), &out); err != nil {
+		t.Fatalf("Serve failed: %v", err)
+	}
+
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	if len(lines) != 5 {
+		t.Fatalf("expected 5 responses, got %d:\n%s", len(lines), out.String())
+	}
+
+	// First 4 requests escape workspace and MUST return JSON-RPC error -32602
+	for i := 0; i < 4; i++ {
+		var resp rpcResponse
+		if err := json.Unmarshal([]byte(lines[i]), &resp); err != nil {
+			t.Fatalf("response %d invalid JSON: %v", i+1, err)
+		}
+		if resp.Error == nil || resp.Error.Code != -32602 {
+			t.Errorf("request %d: expected JSON-RPC error -32602 for workspace escape, got: %s", i+1, lines[i])
+		}
+	}
+
+	// 5th request inside workspace MUST succeed
+	var okResp rpcResponse
+	if err := json.Unmarshal([]byte(lines[4]), &okResp); err != nil {
+		t.Fatalf("response 5 invalid JSON: %v", err)
+	}
+	if okResp.Error != nil || !strings.Contains(lines[4], "LGPD001") {
+		t.Errorf("expected successful scan inside workspace, got: %s", lines[4])
+	}
+}
+
+func TestMCPOversizedMessageContinuesServing(t *testing.T) {
+	// Construct a > 4 MB line followed by a normal ping request
+	hugeLine := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"lgpd_mask_text","arguments":{"text":"` +
+		strings.Repeat("x", maxMCPMessageBytes+1024) + `"}}}`
+	pingLine := `{"jsonrpc":"2.0","id":2,"method":"ping"}`
+
+	var out bytes.Buffer
+	srv := &Server{Version: "1.4.2"}
+	if err := srv.Serve(strings.NewReader(hugeLine+"\n"+pingLine+"\n"), &out); err != nil {
+		t.Fatalf("Serve should not abort on oversized message, got error: %v", err)
+	}
+
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("expected 2 responses (oversized error + ping), got %d:\n%s", len(lines), out.String())
+	}
+
+	var errResp rpcResponse
+	if err := json.Unmarshal([]byte(lines[0]), &errResp); err != nil {
+		t.Fatalf("invalid error response JSON: %v", err)
+	}
+	if errResp.Error == nil || errResp.Error.Code != -32600 {
+		t.Fatalf("expected -32600 error for oversized message, got: %+v", errResp.Error)
+	}
+
+	var pingResp rpcResponse
+	if err := json.Unmarshal([]byte(lines[1]), &pingResp); err != nil {
+		t.Fatalf("invalid ping response JSON: %v", err)
+	}
+	if pingResp.Error != nil || string(pingResp.ID) != "2" {
+		t.Fatalf("expected valid ping response after oversized message, got: %s", lines[1])
 	}
 }

@@ -4,51 +4,129 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 var (
 	// CNS (Cartão Nacional de Saúde / SUS): 15 digits formatted or continuous
 	cnsFormattedRegex = regexp.MustCompile(`[12789]\d{2}\s\d{4}\s\d{4}\s\d{4}`)
 	cnsRawRegex       = regexp.MustCompile(`[12789]\d{14}`)
-	cnsContextRegex   = regexp.MustCompile(`(?i)\b(cns|sus|cartao_sus|cartão_sus|datasus|prontuario|prontuário|paciente|saude|saúde)\b`)
+	cnsContextRegex   = regexp.MustCompile(`(?i)(?:cns|sus|cartao sus|cartão sus|datasus|prontuario|prontuário|paciente|saude|saúde)`)
 
 	// PIS / PASEP / NIS / NIT: unique format XXX.XXXXX.XX-X or 11 digits with local context
 	pisFormattedRegex = regexp.MustCompile(`\d{3}\.\d{5}\.\d{2}-\d`)
 	pisRawRegex       = regexp.MustCompile(`\d{11}`)
-	pisContextRegex   = regexp.MustCompile(`(?i)\b(pis|pasep|nis|nit|esocial|fgts|inss|ctps)\b`)
+	pisContextRegex   = regexp.MustCompile(`(?i)(?:pis|pasep|nis|nit|esocial|fgts|inss|ctps)`)
 
-	// Título de Eleitor: 12 digits formatted (XXXX XXXX XXXX / XXXX.XXXX.XXXX) or raw with local context
-	voterFormattedRegex = regexp.MustCompile(`\d{4}[ .]\d{4}[ .]\d{4}`)
+	// Título de Eleitor: 12 digits formatted with consistent separators (XXXX XXXX XXXX or XXXX.XXXX.XXXX) or raw with local context
+	voterFormattedRegex = regexp.MustCompile(`(?:\d{4} \d{4} \d{4}|\d{4}\.\d{4}\.\d{4})`)
 	voterRawRegex       = regexp.MustCompile(`\d{12}`)
-	voterContextRegex   = regexp.MustCompile(`(?i)\b(titulo|título|eleitor|titulo_eleitor|tse|zona_eleitoral|secao_eleitoral)\b`)
+	voterContextRegex   = regexp.MustCompile(`(?i)(?:titulo|título|eleitor|titulo eleitor|título eleitor|tse|zona eleitoral|secao eleitoral|seção eleitoral)`)
 
 	// Brazilian IBAN: case-insensitive, continuous or space-grouped (4-4-4-4-4-4-4-1 = 29 chars)
 	ibanBRRegex = regexp.MustCompile(`(?i)\bBR\d{2}(?:\s?\d{4}){5}\s?\d{3}[A-Z]\s?[0-9A-Z]\b`)
 
-	// Structured co-occurrence for Brazilian bank account (supports both plain and JSON-quoted keys)
-	bankAgencyRegex  = regexp.MustCompile(`(?i)\b(?:agencia|agência)["']?\s*[:=#]?\s*["']?(\d{4}(?:-[0-9Xx])?)\b["']?`)
-	bankAccountRegex = regexp.MustCompile(`(?i)\b(?:conta|conta_corrente|conta_poupanca|conta_poupança)["']?\s*[:=#]?\s*["']?(\d{4,12}(?:-[0-9Xx])?)\b["']?`)
+	// Structured co-occurrence for Brazilian bank account (supports plain, JSON-quoted, snake_case, and camelCase keys)
+	bankAgencyRegex = regexp.MustCompile(
+		`(?:^|[^A-Za-z0-9_])(?:(?:[A-Za-z0-9_]*_)?(?i:agencia|agência|bank_?agency)|[a-z0-9]+(?:Agencia|Agência|AGENCIA|BankAgency))(?:_?(?i:banc[aá]ria|num|numero|número|cod|codigo|código))?["']?\s*[:=#]?\s*["']?(\d{4}(?:-[0-9Xx])?)\b["']?`,
+	)
+	bankAccountRegex = regexp.MustCompile(
+		`(?:^|[^A-Za-z0-9_])(?:(?:[A-Za-z0-9_]*_)?(?i:conta|bank_?account)|[a-z0-9]+(?:Conta|CONTA|BankAccount))(?:_?(?i:banc[aá]ria|corrente|poupan[cç]a|sal[aá]rio|pagamento|num|numero|número))?["']?\s*[:=#]?\s*["']?(\d{4,12}(?:-[0-9Xx])?)\b["']?`,
+	)
 )
 
+// normalizeContextText splits snake_case ('_') and camelCase/acronym boundaries into spaces
+// so context keywords match identifiers like "numero_cnh", "userCnh", "tituloEleitor", "agencia_bancaria".
+func normalizeContextText(s string) string {
+	var b strings.Builder
+	b.Grow(len(s) + 8)
+	runes := []rune(s)
+	for i, r := range runes {
+		if r == '_' {
+			b.WriteByte(' ')
+			continue
+		}
+		if i > 0 && unicode.IsUpper(r) {
+			prev := runes[i-1]
+			nextLower := i+1 < len(runes) && unicode.IsLower(runes[i+1])
+			if unicode.IsLower(prev) || (unicode.IsUpper(prev) && nextLower) {
+				b.WriteByte(' ')
+			}
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
+// hasUnicodeWordBoundary ensures a match in s is not immediately adjacent to Unicode letters
+// (preventing e.g. "lápis" from matching "pis" or "pixel" from matching "pix").
+func hasUnicodeWordBoundary(s string, start, end int) bool {
+	if start > 0 {
+		r, _ := utf8.DecodeLastRuneInString(s[:start])
+		if unicode.IsLetter(r) {
+			return false
+		}
+	}
+	if end < len(s) {
+		r, _ := utf8.DecodeRuneInString(s[end:])
+		if unicode.IsLetter(r) {
+			return false
+		}
+	}
+	return true
+}
+
+// hasContextMatch reports whether ctxRe matches any snake_case/camelCase/plain keyword in line.
+func hasContextMatch(line string, ctxRe *regexp.Regexp) bool {
+	norm := normalizeContextText(line)
+	for _, loc := range ctxRe.FindAllStringIndex(norm, -1) {
+		if hasUnicodeWordBoundary(norm, loc[0], loc[1]) {
+			return true
+		}
+	}
+	return false
+}
+
 // hasPrecedingContext checks whether ctxRe appears within maxWindow bytes before pos
-// with no intervening numeric value (e.g. "pis=PIS_NUM cpf=CPF_NUM" will not
-// attach "pis" across the first number to the second number).
+// with no intervening numeric value or separate key-value record boundary
+// (e.g. `{"empresa":"Acme","sku":"12ABC34501DE35"}` or `"pis=PIS_NUM cpf=CPF_NUM"`).
 func hasPrecedingContext(line string, pos int, ctxRe *regexp.Regexp, maxWindow int) bool {
 	winStart := pos - maxWindow
 	if winStart < 0 {
 		winStart = 0
 	}
-	window := line[winStart:pos]
+	for winStart < pos && !utf8.RuneStart(line[winStart]) {
+		winStart++
+	}
+	window := normalizeContextText(line[winStart:pos])
 	locs := ctxRe.FindAllStringIndex(window, -1)
-	if len(locs) == 0 {
+	lastEnd := -1
+	for _, loc := range locs {
+		if hasUnicodeWordBoundary(window, loc[0], loc[1]) {
+			lastEnd = loc[1]
+		}
+	}
+	if lastEnd < 0 {
 		return false
 	}
-	// Check the gap between the closest context keyword and the candidate
-	between := window[locs[len(locs)-1][1]:]
+	// Check the gap between the closest valid context keyword and the candidate
+	between := window[lastEnd:]
+	hasRecordSep := false
+	hasKVAssign := false
 	for i := 0; i < len(between); i++ {
-		if isDigit(between[i]) {
+		c := between[i]
+		if isDigit(c) {
 			return false
 		}
+		if c == ',' || c == ';' {
+			hasRecordSep = true
+		} else if c == ':' || c == '=' {
+			hasKVAssign = true
+		}
+	}
+	if hasRecordSep && hasKVAssign {
+		return false
 	}
 	return true
 }
@@ -111,7 +189,7 @@ func FindCNS(line string) []RawMatch {
 		}
 	}
 
-	if cnsContextRegex.MatchString(line) {
+	if hasContextMatch(line, cnsContextRegex) {
 		for _, loc := range cnsRawRegex.FindAllStringIndex(line, -1) {
 			if !seen[loc[0]] && hasNumericDocBoundary(line, loc[0], loc[1]) && hasPrecedingContext(line, loc[0], cnsContextRegex, 40) && IsValidCNS(line[loc[0]:loc[1]]) {
 				seen[loc[0]] = true
@@ -152,7 +230,7 @@ func FindPIS(line string) []RawMatch {
 		}
 	}
 
-	if pisContextRegex.MatchString(line) {
+	if hasContextMatch(line, pisContextRegex) {
 		for _, loc := range pisRawRegex.FindAllStringIndex(line, -1) {
 			if !seen[loc[0]] && hasNumericDocBoundary(line, loc[0], loc[1]) && hasPrecedingContext(line, loc[0], pisContextRegex, 24) && IsValidPIS(line[loc[0]:loc[1]]) {
 				seen[loc[0]] = true
@@ -207,7 +285,10 @@ func FindVoterIDs(line string) []RawMatch {
 
 	for _, loc := range voterFormattedRegex.FindAllStringIndex(line, -1) {
 		if hasNumericDocBoundary(line, loc[0], loc[1]) && IsValidVoterID(line[loc[0]:loc[1]]) {
-			// Reject 16-digit card/ID prefixes like "4111 1111 0167 9999"
+			// Reject 16-digit card/ID prefixes or suffixes like "4111 1111 0167 9999" or "4111 0408 0668 0159"
+			if loc[0] >= 2 && (line[loc[0]-1] == ' ' || line[loc[0]-1] == '.') && isDigit(line[loc[0]-2]) {
+				continue
+			}
 			if loc[1]+1 < len(line) && (line[loc[1]] == ' ' || line[loc[1]] == '.') && isDigit(line[loc[1]+1]) {
 				continue
 			}
@@ -216,7 +297,7 @@ func FindVoterIDs(line string) []RawMatch {
 		}
 	}
 
-	if voterContextRegex.MatchString(line) {
+	if hasContextMatch(line, voterContextRegex) {
 		for _, loc := range voterRawRegex.FindAllStringIndex(line, -1) {
 			if !seen[loc[0]] && hasNumericDocBoundary(line, loc[0], loc[1]) && hasPrecedingContext(line, loc[0], voterContextRegex, 32) && IsValidVoterID(line[loc[0]:loc[1]]) {
 				seen[loc[0]] = true

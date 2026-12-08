@@ -8,14 +8,18 @@ import (
 var (
 	// 11-digit CNH candidate (checked only when CNH context precedes the candidate locally)
 	cnhRegex        = regexp.MustCompile(`\d{11}`)
-	cnhContextRegex = regexp.MustCompile(`(?i)\b(cnh|habilitacao|habilitação|carteira_motorista|driver_license)\b`)
+	cnhContextRegex = regexp.MustCompile(`(?i)(?:cnh|habilitacao|habilitação|carteira motorista|driver license)`)
 
-	// Pix EMV Copia-e-Cola payload (starts with 000201, case-insensitive br.gov.bcb.pix, no whitespace capture)
-	pixEMVRegex = regexp.MustCompile(`(?i)000201[0-9A-Za-z._@\-/+]{4,40}br\.gov\.bcb\.pix[0-9A-Za-z._@\-/+*#]{10,}`)
+	// Full BACEN BR Code Pix EMV payload through the 6304XXXX CRC terminator
+	// (allows spaces in tags 59/60 merchant name & city and dynamic Pix URL characters).
+	pixEMVFullRegex = regexp.MustCompile(`(?i)000201[0-9A-Za-z._@\-/+:=?&%]{4,40}br\.gov\.bcb\.pix[^\r\n"'` + "`" + `<>]{10,500}?6304[0-9A-Fa-f]{4}`)
+
+	// Truncated / non-CRC Pix EMV Copia-e-Cola payload fallback (no whitespace capture)
+	pixEMVRegex = regexp.MustCompile(`(?i)000201[0-9A-Za-z._@\-/+:=?&%]{4,40}br\.gov\.bcb\.pix[0-9A-Za-z._@\-/+*#:=?&%]{10,}`)
 
 	// Pix random EVP key (UUID v4) when paired with Pix context on the line
 	uuidRegex       = regexp.MustCompile(`[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}`)
-	pixContextRegex = regexp.MustCompile(`(?i)\b(pix|chave_pix|chavepix|pix_key|pixkey|evp)\b`)
+	pixContextRegex = regexp.MustCompile(`(?i)(?:pix|chave pix|chavepix|pix key|pixkey|evp)`)
 )
 
 // IsValidCNH validates an 11-digit Brazilian CNH using the official SENATRAN check-digit algorithm.
@@ -59,7 +63,7 @@ func IsValidCNH(raw string) bool {
 
 // FindCNHs returns valid CNH matches preceded locally by CNH / driver-license context.
 func FindCNHs(line string) []RawMatch {
-	if !cnhContextRegex.MatchString(line) {
+	if !hasContextMatch(line, cnhContextRegex) {
 		return nil
 	}
 	var matches []RawMatch
@@ -68,7 +72,7 @@ func FindCNHs(line string) []RawMatch {
 		if !hasNumericDocBoundary(line, start, end) {
 			continue
 		}
-		if !hasPrecedingContext(line, start, cnhContextRegex, 28) {
+		if !hasPrecedingContext(line, start, cnhContextRegex, 36) {
 			continue
 		}
 		candidate := line[start:end]
@@ -86,8 +90,35 @@ func FindCNHs(line string) []RawMatch {
 // FindPix returns Pix EMV payloads and Pix EVP (UUID) keys in Pix context.
 func FindPix(line string) []RawMatch {
 	var matches []RawMatch
+	overlapsEMV := func(s, e int) bool {
+		for _, m := range matches {
+			if s < m.End && e > m.Start {
+				return true
+			}
+		}
+		return false
+	}
 
+	// 1. Prefer full BACEN BR Code payloads ending in 6304XXXX CRC so merchant name/city with spaces are captured whole.
+	for _, loc := range pixEMVFullRegex.FindAllStringIndex(line, -1) {
+		val := strings.TrimSpace(line[loc[0]:loc[1]])
+		// Guard against spanning across two unquoted payloads on the same line
+		if len(val) > 6 && strings.Contains(val[6:], "000201") {
+			continue
+		}
+		matches = append(matches, RawMatch{
+			Start: loc[0],
+			End:   loc[0] + len(val),
+			Value: val,
+			Note:  "Payload Pix EMV",
+		})
+	}
+
+	// 2. Fallback for truncated Pix EMV payloads without CRC terminator
 	for _, loc := range pixEMVRegex.FindAllStringIndex(line, -1) {
+		if overlapsEMV(loc[0], loc[1]) {
+			continue
+		}
 		val := strings.TrimSpace(line[loc[0]:loc[1]])
 		matches = append(matches, RawMatch{
 			Start: loc[0],
@@ -97,20 +128,13 @@ func FindPix(line string) []RawMatch {
 		})
 	}
 
-	if pixContextRegex.MatchString(line) {
+	if hasContextMatch(line, pixContextRegex) {
 		for _, loc := range uuidRegex.FindAllStringIndex(line, -1) {
 			if !hasAlnumBoundary(line, loc[0], loc[1]) {
 				continue
 			}
 			// Skip UUIDs embedded inside an already-matched Pix EMV payload
-			insideEMV := false
-			for _, m := range matches {
-				if loc[0] >= m.Start && loc[1] <= m.End {
-					insideEMV = true
-					break
-				}
-			}
-			if insideEMV || !hasPrecedingContext(line, loc[0], pixContextRegex, 36) {
+			if overlapsEMV(loc[0], loc[1]) || !hasPrecedingContext(line, loc[0], pixContextRegex, 36) {
 				continue
 			}
 			matches = append(matches, RawMatch{

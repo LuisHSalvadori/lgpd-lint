@@ -5,15 +5,15 @@ import (
 	"strings"
 )
 
-// Numeric CNPJ (formatted or unformatted)
-var cnpjNumericRegex = regexp.MustCompile(`\d{2}\.?\d{3}\.?\d{3}/?\d{4}-?\d{2}`)
+// Numeric CNPJ (strict formatted XX.XXX.XXX/XXXX-XX or unformatted 14 digits so floats never match)
+var cnpjNumericRegex = regexp.MustCompile(`(?:\d{2}\.\d{3}\.\d{3}/\d{4}-\d{2}|\d{14})`)
 
 // Alphanumeric CNPJ (IN RFB nº 2.229/2024, effective July 2026) — case-insensitive:
 // Formatted XX.XXX.XXX/XXXX-DD or unformatted [0-9A-Za-z]{12}\d{2} (unformatted requires cnpj context).
 var (
 	cnpjAlnumFormattedRegex = regexp.MustCompile(`(?i)[0-9A-Z]{2}\.[0-9A-Z]{3}\.[0-9A-Z]{3}/[0-9A-Z]{4}-\d{2}`)
 	cnpjAlnumRawRegex       = regexp.MustCompile(`(?i)[0-9A-Z]{12}\d{2}`)
-	cnpjContextRegex        = regexp.MustCompile(`(?i)\b(cnpj|inscricao_estadual|razao_social|empresa)\b`)
+	cnpjContextRegex        = regexp.MustCompile(`(?i)(?:cnpj|inscricao estadual|inscrição estadual|razao social|razão social|empresa)`)
 )
 
 // IsValidCNPJ validates both traditional numeric CNPJs and 2026 Alphanumeric CNPJs
@@ -79,24 +79,24 @@ func FindCNPJs(line string) []RawMatch {
 		}
 	}
 
-	// 1. Numeric CNPJs (require alphanumeric boundaries so hex hashes like a11222333000181b don't match)
+	// 1. Numeric CNPJs (require numeric doc boundaries so hex hashes and floats like -11.222333000181 don't match)
 	for _, loc := range cnpjNumericRegex.FindAllStringIndex(line, -1) {
-		if hasAlnumBoundary(line, loc[0], loc[1]) {
+		if hasNumericDocBoundary(line, loc[0], loc[1]) {
 			add(loc[0], loc[1])
 		}
 	}
 
 	// 2. Formatted alphanumeric CNPJs (XX.XXX.XXX/XXXX-DD) — unique format, case-insensitive
 	for _, loc := range cnpjAlnumFormattedRegex.FindAllStringIndex(line, -1) {
-		if hasAlnumBoundary(line, loc[0], loc[1]) {
+		if hasNumericDocBoundary(line, loc[0], loc[1]) {
 			add(loc[0], loc[1])
 		}
 	}
 
-	// 3. Unformatted alphanumeric CNPJs — require explicit CNPJ context
-	if cnpjContextRegex.MatchString(line) {
+	// 3. Unformatted alphanumeric CNPJs — require local preceding CNPJ context
+	if hasContextMatch(line, cnpjContextRegex) {
 		for _, loc := range cnpjAlnumRawRegex.FindAllStringIndex(line, -1) {
-			if hasAlnumBoundary(line, loc[0], loc[1]) {
+			if hasNumericDocBoundary(line, loc[0], loc[1]) && hasPrecedingContext(line, loc[0], cnpjContextRegex, 36) {
 				add(loc[0], loc[1])
 			}
 		}

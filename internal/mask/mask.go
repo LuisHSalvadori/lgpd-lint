@@ -1,10 +1,19 @@
 package mask
 
 import (
+	"regexp"
 	"sort"
 	"strings"
 
 	"github.com/LuisHSalvadori/lgpd-lint/internal/detector"
+)
+
+var (
+	pemBeginRegex       = regexp.MustCompile(`-----BEGIN (?:RSA |EC |DSA |OPENSSH |ENCRYPTED |PGP )?PRIVATE KEY(?: BLOCK)?-----`)
+	pemEndRegex         = regexp.MustCompile(`-----END (?:RSA |EC |DSA |OPENSSH |ENCRYPTED |PGP )?PRIVATE KEY(?: BLOCK)?-----`)
+	pemInlineRegex      = regexp.MustCompile(`-----BEGIN (?:RSA |EC |DSA |OPENSSH |ENCRYPTED |PGP )?PRIVATE KEY(?: BLOCK)?-----.*?-----END (?:RSA |EC |DSA |OPENSSH |ENCRYPTED |PGP )?PRIVATE KEY(?: BLOCK)?-----`)
+	pemBodyBase64Regex  = regexp.MustCompile(`^[A-Za-z0-9+/=]+$`)
+	pemArmorHeaderRegex = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9\-]*:\s.*$`)
 )
 
 // Stats tracks how many items of each category were masked.
@@ -34,39 +43,12 @@ type replacement struct {
 	value string
 }
 
-// Text masks Brazilian PII, API tokens, and PEM private keys in arbitrary text (CSV, JSON, SQL, logs).
+// Text masks Brazilian PII, API tokens, and PEM/PGP private keys in arbitrary text (CSV, JSON, SQL, logs).
 func Text(input string) (string, Stats) {
 	lines := strings.Split(input, "\n")
 	var total Stats
-	inPEM := false
-	for i, line := range lines {
-		cr := ""
-		clean := line
-		if strings.HasSuffix(clean, "\r") {
-			cr = "\r"
-			clean = strings.TrimSuffix(clean, "\r")
-		}
-		trimmed := strings.TrimSpace(clean)
-		if inPEM {
-			if strings.Contains(trimmed, "-----END ") && strings.Contains(trimmed, "PRIVATE KEY-----") {
-				inPEM = false
-				lines[i] = cr
-			} else {
-				lines[i] = cr
-			}
-			continue
-		}
-		if strings.Contains(trimmed, "-----BEGIN ") && strings.Contains(trimmed, "PRIVATE KEY-----") {
-			total.Secrets++
-			if !(strings.Contains(trimmed, "-----END ") && strings.Contains(trimmed, "PRIVATE KEY-----")) {
-				inPEM = true
-			}
-			lines[i] = "[REDACTED_PRIVATE_KEY]" + cr
-			continue
-		}
 
-		masked, st := maskLine(line)
-		lines[i] = masked
+	addStats := func(st Stats) {
 		total.CPFs += st.CPFs
 		total.CNPJs += st.CNPJs
 		total.CNHs += st.CNHs
@@ -80,7 +62,101 @@ func Text(input string) (string, Stats) {
 		total.Pix += st.Pix
 		total.Secrets += st.Secrets
 	}
+
+	splitCR := func(line string) (string, string) {
+		if strings.HasSuffix(line, "\r") {
+			return strings.TrimSuffix(line, "\r"), "\r"
+		}
+		return line, ""
+	}
+
+	for i := 0; i < len(lines); i++ {
+		clean, cr := splitCR(lines[i])
+
+		// 1. Replace any single-line inline PEM/PGP spans first without destroying JSON/YAML/env wrappers.
+		if inlineLocs := pemInlineRegex.FindAllStringIndex(clean, -1); len(inlineLocs) > 0 {
+			var b strings.Builder
+			pos := 0
+			for _, loc := range inlineLocs {
+				b.WriteString(clean[pos:loc[0]])
+				b.WriteString("[REDACTED_PRIVATE_KEY]")
+				pos = loc[1]
+				total.Secrets++
+			}
+			b.WriteString(clean[pos:])
+			clean = b.String()
+		}
+
+		// 2. Check for an unclosed multi-line PEM/PGP BEGIN header on this line.
+		if beginLoc := pemBeginRegex.FindStringIndex(clean); beginLoc != nil {
+			endLineIdx := -1
+			var endLoc []int
+			for j := i + 1; j < len(lines); j++ {
+				nextClean, _ := splitCR(lines[j])
+				if loc := pemEndRegex.FindStringIndex(nextClean); loc != nil {
+					endLineIdx = j
+					endLoc = loc
+					break
+				}
+				if !isPEMBodyLine(strings.TrimSpace(nextClean)) {
+					// Clearly non-PEM content encountered before END: abort so we never wipe the file.
+					break
+				}
+			}
+
+			if endLineIdx != -1 {
+				// Matched full multi-line PEM/PGP block from lines[i] through lines[endLineIdx].
+				total.Secrets++
+				prefix := clean[:beginLoc[0]]
+				maskedPrefix, st := maskLine(prefix)
+				addStats(st)
+				lines[i] = maskedPrefix + "[REDACTED_PRIVATE_KEY]" + cr
+
+				for k := i + 1; k < endLineIdx; k++ {
+					_, kcr := splitCR(lines[k])
+					lines[k] = kcr
+				}
+
+				endClean, endCR := splitCR(lines[endLineIdx])
+				suffix := endClean[endLoc[1]:]
+				if suffix != "" {
+					maskedSuffix, st := maskLine(suffix)
+					addStats(st)
+					lines[endLineIdx] = maskedSuffix + endCR
+				} else {
+					lines[endLineIdx] = endCR
+				}
+				i = endLineIdx
+				continue
+			}
+
+			// No matching END (EOF or non-PEM content hit): only mask the BEGIN header itself,
+			// leaving subsequent lines intact for normal line-by-line masking.
+			clean = clean[:beginLoc[0]] + "[REDACTED_PRIVATE_KEY]" + clean[beginLoc[1]:]
+			total.Secrets++
+		}
+
+		masked, st := maskLine(clean)
+		lines[i] = masked + cr
+		addStats(st)
+	}
 	return strings.Join(lines, "\n"), total
+}
+
+// isPEMBodyLine reports whether a trimmed line is plausible inside a PEM/PGP private key block
+// (blank line after PGP armor headers, armor header like "Version: ..." / "Proc-Type: ...",
+// or Base64 / PGP CRC24 checksum data).
+func isPEMBodyLine(trimmed string) bool {
+	if trimmed == "" {
+		return true
+	}
+	if pemBodyBase64Regex.MatchString(trimmed) {
+		return true
+	}
+	if pemArmorHeaderRegex.MatchString(trimmed) {
+		return true
+	}
+	return false
 }
 
 func maskLine(line string) (string, Stats) {
@@ -305,7 +381,27 @@ func maskEmail(v string) string {
 func maskPhone(v string) string {
 	idx := strings.LastIndex(v, "-")
 	if idx == -1 {
-		return "****-****"
+		// E.164 format without hyphen (e.g. +5511987654321): mask all digits except last 4
+		digitsTotal := 0
+		for i := 0; i < len(v); i++ {
+			if v[i] >= '0' && v[i] <= '9' {
+				digitsTotal++
+			}
+		}
+		if digitsTotal <= 4 {
+			return "****-****"
+		}
+		out := []byte(v)
+		seen := 0
+		for i := 0; i < len(out); i++ {
+			if out[i] >= '0' && out[i] <= '9' {
+				if seen < digitsTotal-4 {
+					out[i] = '*'
+				}
+				seen++
+			}
+		}
+		return string(out)
 	}
 	prefix := []byte(v[:idx])
 	for i := 0; i < len(prefix); i++ {

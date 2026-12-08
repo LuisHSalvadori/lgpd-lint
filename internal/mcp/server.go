@@ -4,8 +4,11 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/LuisHSalvadori/lgpd-lint/internal/baseline"
@@ -23,8 +26,10 @@ const (
 
 // Server implements a pure-stdlib Model Context Protocol (MCP) JSON-RPC 2.0 server over stdio.
 // All exposed tools are non-destructive / read-only on disk to prevent unintended file overwrites.
+// File-accessing tools (lgpd_scan, lgpd_inventory) are confined to RootDir (defaulting to CWD).
 type Server struct {
 	Version string
+	RootDir string
 }
 
 type rpcRequest struct {
@@ -68,16 +73,37 @@ type callToolResult struct {
 }
 
 // Serve reads newline-delimited JSON-RPC 2.0 requests from in and writes responses to out.
+// Oversized messages (> 4 MB) return a JSON-RPC error without terminating the session.
 func (s *Server) Serve(in io.Reader, out io.Writer) error {
-	sc := bufio.NewScanner(in)
-	sc.Buffer(make([]byte, 64*1024), maxMCPMessageBytes)
+	br := bufio.NewReaderSize(in, 64*1024)
 
 	enc := json.NewEncoder(out)
 	enc.SetEscapeHTML(false)
 
-	for sc.Scan() {
-		line := bytes.TrimSpace(sc.Bytes())
+	for {
+		rawLine, oversized, eof, err := readBoundedLine(br, maxMCPMessageBytes)
+		if err != nil {
+			return err
+		}
+		if oversized {
+			if wErr := enc.Encode(rpcResponse{
+				JSONRPC: "2.0",
+				ID:      json.RawMessage("null"),
+				Error:   &rpcError{Code: -32600, Message: fmt.Sprintf("invalid request: message exceeds maximum size of %d bytes", maxMCPMessageBytes)},
+			}); wErr != nil {
+				return wErr
+			}
+			if eof {
+				break
+			}
+			continue
+		}
+
+		line := bytes.TrimSpace(rawLine)
 		if len(line) == 0 {
+			if eof {
+				break
+			}
 			continue
 		}
 
@@ -101,6 +127,9 @@ func (s *Server) Serve(in io.Reader, out io.Writer) error {
 			if err := enc.Encode(errResp); err != nil {
 				return err
 			}
+			if eof {
+				break
+			}
 			continue
 		}
 
@@ -113,21 +142,54 @@ func (s *Server) Serve(in io.Reader, out io.Writer) error {
 			}); wErr != nil {
 				return wErr
 			}
+			if eof {
+				break
+			}
 			continue
 		}
 
 		// JSON-RPC notifications have no id and must not receive a response.
 		isNotification := len(bytes.TrimSpace(req.ID)) == 0
 		resp := s.handleRequest(req)
-		if isNotification || resp == nil {
-			continue
+		if !isNotification && resp != nil {
+			if err := enc.Encode(resp); err != nil {
+				return err
+			}
 		}
-		if err := enc.Encode(resp); err != nil {
-			return err
+		if eof {
+			break
 		}
 	}
 
-	return sc.Err()
+	return nil
+}
+
+// readBoundedLine reads one '\n'-terminated line from br up to maxBytes.
+// If the line exceeds maxBytes, it drains the remainder of the line without buffering
+// and returns oversized=true so the caller can emit an error and keep serving.
+func readBoundedLine(br *bufio.Reader, maxBytes int) (line []byte, oversized bool, eof bool, err error) {
+	var buf []byte
+	for {
+		chunk, sliceErr := br.ReadSlice('\n')
+		if !oversized {
+			if len(buf)+len(chunk) > maxBytes {
+				oversized = true
+				buf = nil
+			} else if len(chunk) > 0 {
+				buf = append(buf, chunk...)
+			}
+		}
+		if sliceErr == nil {
+			return buf, oversized, false, nil
+		}
+		if errors.Is(sliceErr, bufio.ErrBufferFull) {
+			continue
+		}
+		if errors.Is(sliceErr, io.EOF) {
+			return buf, oversized, true, nil
+		}
+		return nil, false, false, sliceErr
+	}
 }
 
 func (s *Server) handleRequest(req rpcRequest) *rpcResponse {
@@ -202,7 +264,14 @@ func (s *Server) handleRequest(req rpcRequest) *rpcResponse {
 				Error:   &rpcError{Code: -32602, Message: "invalid params: expected {name, arguments}"},
 			}
 		}
-		res := s.callTool(p.Name, p.Arguments)
+		res, rpcErr := s.callTool(p.Name, p.Arguments)
+		if rpcErr != nil {
+			return &rpcResponse{
+				JSONRPC: "2.0",
+				ID:      normalizeID(req.ID),
+				Error:   rpcErr,
+			}
+		}
 		return &rpcResponse{
 			JSONRPC: "2.0",
 			ID:      normalizeID(req.ID),
@@ -310,10 +379,91 @@ func toolDefinitions() []toolDefinition {
 	}
 }
 
-func (s *Server) callTool(name string, rawArgs json.RawMessage) (res callToolResult) {
+func (s *Server) resolveWorkspacePath(rawPath string) (string, error) {
+	root := strings.TrimSpace(s.RootDir)
+	if root == "" {
+		wd, err := os.Getwd()
+		if err != nil {
+			return "", fmt.Errorf("failed to resolve workspace root: %w", err)
+		}
+		root = wd
+	}
+	absRoot, err := filepath.Abs(root)
+	if err != nil {
+		return "", fmt.Errorf("failed to resolve workspace root: %w", err)
+	}
+	if evalRoot, evalErr := filepath.EvalSymlinks(absRoot); evalErr == nil {
+		absRoot = evalRoot
+	}
+	absRoot = filepath.Clean(absRoot)
+
+	target := strings.TrimSpace(rawPath)
+	if target == "" {
+		target = "."
+	}
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(absRoot, target)
+	}
+	absTarget, err := filepath.Abs(target)
+	if err != nil {
+		return "", fmt.Errorf("invalid path %q: %w", rawPath, err)
+	}
+	absTarget = filepath.Clean(absTarget)
+
+	if !isPathWithinRoot(absRoot, absTarget) {
+		return "", fmt.Errorf("access denied: path %q escapes workspace root", rawPath)
+	}
+
+	// Resolve symlinks where the path (or its nearest existing ancestor) exists on disk
+	if evalTarget, evalErr := filepath.EvalSymlinks(absTarget); evalErr == nil {
+		if !isPathWithinRoot(absRoot, filepath.Clean(evalTarget)) {
+			return "", fmt.Errorf("access denied: path %q escapes workspace root via symlink", rawPath)
+		}
+	} else {
+		cur := absTarget
+		var tail []string
+		for {
+			parent := filepath.Dir(cur)
+			tail = append([]string{filepath.Base(cur)}, tail...)
+			if parent == cur {
+				break
+			}
+			cur = parent
+			if evalParent, pErr := filepath.EvalSymlinks(cur); pErr == nil {
+				resolved := filepath.Clean(filepath.Join(append([]string{evalParent}, tail...)...))
+				if !isPathWithinRoot(absRoot, resolved) {
+					return "", fmt.Errorf("access denied: path %q escapes workspace root via symlink", rawPath)
+				}
+				break
+			}
+		}
+	}
+
+	return absTarget, nil
+}
+
+func isPathWithinRoot(absRoot, absTarget string) bool {
+	if !strings.EqualFold(filepath.VolumeName(absRoot), filepath.VolumeName(absTarget)) {
+		return false
+	}
+	rel, err := filepath.Rel(absRoot, absTarget)
+	if err != nil {
+		return false
+	}
+	if rel == "." {
+		return true
+	}
+	if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return false
+	}
+	return true
+}
+
+func (s *Server) callTool(name string, rawArgs json.RawMessage) (res callToolResult, rpcErr *rpcError) {
 	defer func() {
 		if r := recover(); r != nil {
 			res = errorToolResult(fmt.Sprintf("internal tool error: %v", r))
+			rpcErr = nil
 		}
 	}()
 	switch name {
@@ -322,15 +472,15 @@ func (s *Server) callTool(name string, rawArgs json.RawMessage) (res callToolRes
 	case "lgpd_inventory":
 		return s.toolInventory(rawArgs)
 	case "lgpd_mask_text":
-		return s.toolMaskText(rawArgs)
+		return s.toolMaskText(rawArgs), nil
 	case "lgpd_rules":
-		return s.toolRules()
+		return s.toolRules(), nil
 	default:
-		return errorToolResult(fmt.Sprintf("unknown tool: %s", name))
+		return errorToolResult(fmt.Sprintf("unknown tool: %s", name)), nil
 	}
 }
 
-func (s *Server) toolScan(rawArgs json.RawMessage) callToolResult {
+func (s *Server) toolScan(rawArgs json.RawMessage) (callToolResult, *rpcError) {
 	var args struct {
 		Path        string `json:"path"`
 		MinSeverity string `json:"min_severity"`
@@ -340,17 +490,26 @@ func (s *Server) toolScan(rawArgs json.RawMessage) callToolResult {
 	}
 	if len(bytes.TrimSpace(rawArgs)) > 0 {
 		if err := json.Unmarshal(rawArgs, &args); err != nil {
-			return errorToolResult("invalid arguments for lgpd_scan: " + err.Error())
+			return errorToolResult("invalid arguments for lgpd_scan: " + err.Error()), nil
 		}
 	}
-	if strings.TrimSpace(args.Path) == "" {
-		args.Path = "."
+	scanPath, err := s.resolveWorkspacePath(args.Path)
+	if err != nil {
+		return callToolResult{}, &rpcError{Code: -32602, Message: err.Error()}
 	}
+	var baselinePath string
+	if strings.TrimSpace(args.Baseline) != "" {
+		baselinePath, err = s.resolveWorkspacePath(args.Baseline)
+		if err != nil {
+			return callToolResult{}, &rpcError{Code: -32602, Message: err.Error()}
+		}
+	}
+
 	minSev := detector.SeverityLow
 	if strings.TrimSpace(args.MinSeverity) != "" {
 		parsed, ok := detector.ParseSeverity(args.MinSeverity)
 		if !ok {
-			return errorToolResult(fmt.Sprintf("invalid min_severity %q (use low, medium, high, or critical)", args.MinSeverity))
+			return errorToolResult(fmt.Sprintf("invalid min_severity %q (use low, medium, high, or critical)", args.MinSeverity)), nil
 		}
 		minSev = parsed
 	}
@@ -361,16 +520,16 @@ func (s *Server) toolScan(rawArgs json.RawMessage) callToolResult {
 		IncludeSinks: !args.NoSinks,
 	}
 
-	res, err := scanner.ScanPath(args.Path, opts)
+	res, err := scanner.ScanPath(scanPath, opts)
 	if err != nil {
-		return errorToolResult("scan error: " + err.Error())
+		return errorToolResult("scan error: " + err.Error()), nil
 	}
 
 	silenced := 0
-	if strings.TrimSpace(args.Baseline) != "" {
-		bf, err := baseline.Load(args.Baseline)
+	if baselinePath != "" {
+		bf, err := baseline.Load(baselinePath)
 		if err != nil {
-			return errorToolResult("baseline error: " + err.Error())
+			return errorToolResult("baseline error: " + err.Error()), nil
 		}
 		res.Findings, silenced = baseline.Filter(res.Findings, bf)
 	}
@@ -389,10 +548,10 @@ func (s *Server) toolScan(rawArgs json.RawMessage) callToolResult {
 		"silenced_by_base": silenced,
 		"findings":         res.Findings,
 	}
-	return jsonToolResult(payload)
+	return jsonToolResult(payload), nil
 }
 
-func (s *Server) toolInventory(rawArgs json.RawMessage) callToolResult {
+func (s *Server) toolInventory(rawArgs json.RawMessage) (callToolResult, *rpcError) {
 	var args struct {
 		Path         string `json:"path"`
 		Format       string `json:"format"`
@@ -401,11 +560,12 @@ func (s *Server) toolInventory(rawArgs json.RawMessage) callToolResult {
 	}
 	if len(bytes.TrimSpace(rawArgs)) > 0 {
 		if err := json.Unmarshal(rawArgs, &args); err != nil {
-			return errorToolResult("invalid arguments for lgpd_inventory: " + err.Error())
+			return errorToolResult("invalid arguments for lgpd_inventory: " + err.Error()), nil
 		}
 	}
-	if strings.TrimSpace(args.Path) == "" {
-		args.Path = "."
+	invPath, err := s.resolveWorkspacePath(args.Path)
+	if err != nil {
+		return callToolResult{}, &rpcError{Code: -32602, Message: err.Error()}
 	}
 	format := strings.ToLower(strings.TrimSpace(args.Format))
 	if format == "" {
@@ -415,17 +575,17 @@ func (s *Server) toolInventory(rawArgs json.RawMessage) callToolResult {
 	if strings.TrimSpace(args.MinRisk) != "" {
 		parsed, ok := inventory.ParseRisk(args.MinRisk)
 		if !ok {
-			return errorToolResult(fmt.Sprintf("invalid min_risk %q (use baixo/low, medio/medium, alto/high, or critico/critical)", args.MinRisk))
+			return errorToolResult(fmt.Sprintf("invalid min_risk %q (use baixo/low, medio/medium, alto/high, or critico/critical)", args.MinRisk)), nil
 		}
 		minRisk = parsed
 	}
 
-	rep, err := inventory.Scan(args.Path, inventory.Options{
+	rep, err := inventory.Scan(invPath, inventory.Options{
 		IncludeTests: args.IncludeTests,
 		MinRisk:      minRisk,
 	})
 	if err != nil {
-		return errorToolResult("inventory error: " + err.Error())
+		return errorToolResult("inventory error: " + err.Error()), nil
 	}
 
 	var buf bytes.Buffer
@@ -437,14 +597,14 @@ func (s *Server) toolInventory(rawArgs json.RawMessage) callToolResult {
 	case "csv":
 		err = inventory.FormatCSV(&buf, rep)
 	default:
-		return errorToolResult(fmt.Sprintf("invalid format %q (use markdown, json, or csv)", format))
+		return errorToolResult(fmt.Sprintf("invalid format %q (use markdown, json, or csv)", format)), nil
 	}
 	if err != nil {
-		return errorToolResult("format error: " + err.Error())
+		return errorToolResult("format error: " + err.Error()), nil
 	}
 	return callToolResult{
 		Content: []toolContent{{Type: "text", Text: buf.String()}},
-	}
+	}, nil
 }
 
 func (s *Server) toolMaskText(rawArgs json.RawMessage) callToolResult {

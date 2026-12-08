@@ -92,12 +92,20 @@ func runScan(args []string, stdout, stderr io.Writer) int {
 		var part scanner.Result
 		var err error
 		if *staged || *diffRef != "" {
-			baseDir, relPaths, gitErr := scanner.GitChangedFiles(target, *staged, *diffRef)
-			if gitErr != nil {
-				fmt.Fprintf(stderr, "Erro Git: %v\n", gitErr)
-				return 2
+			if *staged {
+				part, err = scanner.ScanStaged(target, opts)
+				if err != nil {
+					fmt.Fprintf(stderr, "Erro Git: %v\n", err)
+					return 2
+				}
+			} else {
+				baseDir, relPaths, gitErr := scanner.GitChangedFiles(target, false, *diffRef)
+				if gitErr != nil {
+					fmt.Fprintf(stderr, "Erro Git: %v\n", gitErr)
+					return 2
+				}
+				part, err = scanner.ScanFiles(baseDir, relPaths, opts)
 			}
-			part, err = scanner.ScanFiles(baseDir, relPaths, opts)
 			// Preserve relative directory prefix (matching ScanPath) so --baseline fingerprints match
 			cleanTarget := strings.TrimPrefix(strings.ReplaceAll(strings.TrimSpace(target), `\`, "/"), "./")
 			cleanTarget = strings.TrimSuffix(cleanTarget, "/")

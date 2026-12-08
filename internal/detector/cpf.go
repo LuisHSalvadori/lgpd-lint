@@ -2,10 +2,11 @@ package detector
 
 import "regexp"
 
-// Matches formatted (XXX.XXX.XXX-XX) or unformatted 11-digit CPFs.
-// Boundaries are verified in Go (hasDigitBoundary) so adjacent values in CSVs
+// Matches formatted (XXX.XXX.XXX-XX) or unformatted 11-digit CPFs (strict alternation
+// so floats/coordinates like -111.44477735 or 529982.24725 never match).
+// Boundaries are verified in Go (hasNumericDocBoundary) so adjacent values in CSVs
 // like "CPF1,CPF2" do not consume each other's delimiter.
-var cpfRegex = regexp.MustCompile(`\d{3}\.?\d{3}\.?\d{3}-?\d{2}`)
+var cpfRegex = regexp.MustCompile(`(?:\d{3}\.\d{3}\.\d{3}-\d{2}|\d{11})`)
 
 // IsValidCPF validates a Brazilian CPF using the official modulo-11 check digits.
 func IsValidCPF(raw string) bool {

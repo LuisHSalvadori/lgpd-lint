@@ -70,3 +70,28 @@ func TestBaselineBuildSaveLoadAndFilter(t *testing.T) {
 		t.Fatalf("expected only new finding on line 30, got %+v", remaining)
 	}
 }
+
+func TestBaselineCrossOSBackslashNormalization(t *testing.T) {
+	winFinding := []detector.Finding{
+		{
+			RuleID:      "LGPD001",
+			File:        `dir\sub\seed.sql`,
+			Line:        1,
+			ContextHash: HashLine("529.982.247-25"),
+		},
+	}
+	bf := Build(winFinding)
+
+	posixFinding := []detector.Finding{
+		{
+			RuleID:      "LGPD001",
+			File:        "dir/sub/seed.sql",
+			Line:        5,
+			ContextHash: HashLine("529.982.247-25"),
+		},
+	}
+	remaining, silenced := Filter(posixFinding, bf)
+	if silenced != 1 || len(remaining) != 0 {
+		t.Fatalf("expected Windows backslash path and POSIX slash path to match in baseline, silenced=%d remaining=%+v", silenced, remaining)
+	}
+}

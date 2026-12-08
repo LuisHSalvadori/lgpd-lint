@@ -2,6 +2,7 @@ package detector
 
 import (
 	"regexp"
+	"sort"
 	"strings"
 )
 
@@ -32,16 +33,23 @@ var sensitiveSinkTerms = []string{
 	"prontuario", "prontuário", "saude", "saúde", "biometria", "cid10", "diagnostico", "diagnóstico",
 	"cartao", "cartão", "credit_card", "creditcard", "cvv", "conta_bancaria", "dados_bancarios", "chave_pix", "iban",
 	"senha", "password", "passwd", "secret", "access_token", "refresh_token", "auth_token", "id_token", "session_token", "bearer_token", "api_key", "private_key", "token",
-	"endereco", "telefone", "celular", "nascimento",
+	"endereco", "endereço", "telefone", "celular", "nascimento",
 }
 
-// Benign LLM / pagination / CSRF / cancellation token identifiers (matches both snake_case and post-camelCase spaced forms).
-var benignTokenCompounds = regexp.MustCompile(`(?i)(?:^|[^a-z])(?:max|min|eos|bos|pad|stop|unk|cls|sep|mask|input|output|prompt|completion|total|cached|page|next|prev|cursor|csrf|xsrf|cancellation)[_ ]tokens?(?:$|[^a-z])|(?:^|[^a-z])token[_ ](?:count|limit|usage|type|budget|ids?|expires?|expiry|expiration|ttl|validity|valid|until|lifetime|age|status|length|len)(?:$|[^a-z])`)
+// Benign LLM / pagination / CSRF / cancellation / metadata identifiers (matches both snake_case and post-camelCase spaced forms).
+// Captures leading/trailing delimiters so adjacent compounds like "{next_token,prev_token}" preserve delimiters across passes.
+var benignTokenCompounds = regexp.MustCompile(`(?i)(^|[^a-z])(?:(?:max|min|eos|bos|pad|stop|unk|cls|sep|mask|input|output|prompt|completion|total|cached|page|next|prev|cursor|csrf|xsrf|cancel|cancellation)[_ ]tokens?|token[_ ](?:count|limit|usage|type|budget|ids?|expires?|expiry|expiration|ttl|validity|valid|until|lifetime|age|status|length|len)|secret[_ ]names?|password[_ ]polic(?:y|ies))($|[^a-z])`)
+
+// Error / exception class and sentinel identifiers (e.g. InvalidCpfError, PasswordException, ErrInvalidCpf)
+// are error types, not PII values.
+var errorIdentRegex = regexp.MustCompile(`\b(?:Err[A-Z][A-Za-z0-9_]*|[A-Za-z0-9_]*(?:Error|Exception))\b`)
 
 var (
-	staticQuotedRegex   = regexp.MustCompile(`"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|` + "`[^`]*`")
-	longNumPreviewRegex = regexp.MustCompile(`\b\d[\d.\-/]{6,}\d\b`)
-	emailPreviewRegex   = regexp.MustCompile(`[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}`)
+	staticQuotedRegex        = regexp.MustCompile(`"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|` + "`(?:\\\\.|[^`\\\\])*`")
+	tripleQuotedLiteralRegex = regexp.MustCompile(`"""[\s\S]*?"""|'''[\s\S]*?'''`)
+	longNumPreviewRegex      = regexp.MustCompile(`\b\d[\d.\-/]{6,}\d\b`)
+	spacedNumPreviewRegex    = regexp.MustCompile(`\b\d{3,4}(?:[ \-]\d{3,6}){2,3}\b`)
+	emailPreviewRegex        = regexp.MustCompile(`[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}`)
 )
 
 const maxMultiLineSinkDepthLines = 25
@@ -49,7 +57,7 @@ const maxMultiLineSinkDepthLines = 25
 // SinkTracker tracks open multi-line external AI/telemetry SDK calls across consecutive lines.
 type SinkTracker struct {
 	active         bool
-	depth          int
+	state          parenState
 	linesRemaining int
 	provider       string
 }
@@ -66,46 +74,56 @@ func (st *SinkTracker) AdvanceOnly(line string) {
 // across single-line and multi-line calls.
 func (st *SinkTracker) ScanLine(line string) []RawMatch {
 	clean := strings.TrimPrefix(line, "\uFEFF")
+	bomLen := len(line) - len(clean)
 	trimmed := strings.TrimSpace(clean)
-	if trimmed == "" || strings.HasPrefix(trimmed, "//") || strings.HasPrefix(trimmed, "#") ||
-		strings.HasPrefix(trimmed, "/*") || strings.HasPrefix(trimmed, "* ") || trimmed == "*" {
-		return nil
+
+	// When not inside a multi-line string literal, skip empty and full-line comment lines.
+	if !st.active || !st.state.inMultiLineString() {
+		if trimmed == "" || strings.HasPrefix(trimmed, "//") || strings.HasPrefix(trimmed, "#") ||
+			strings.HasPrefix(trimmed, "/*") || strings.HasPrefix(trimmed, "* ") || trimmed == "*" {
+			return nil
+		}
 	}
 
 	var matches []RawMatch
 
+	codeStart := 0
 	if st.active {
 		st.linesRemaining--
-		endIdx, closed := advanceParens(clean, 0, &st.depth)
-		segment := stripInlineComment(clean[:endIdx])
+		endIdx, closed, segment := advanceParensState(clean, 0, &st.state)
 		if term := firstSensitiveSinkTerm(segment); term != "" {
 			indent := len(clean) - len(strings.TrimLeft(clean, " \t"))
 			matches = append(matches, RawMatch{
-				Start: indent,
-				End:   len(clean),
+				Start: bomLen + indent,
+				End:   bomLen + len(clean),
 				Value: trimmed,
 				Note:  st.provider + " (" + term + ")",
 			})
 		}
 		if closed || st.linesRemaining <= 0 {
 			st.active = false
-			st.depth = 0
+			st.state = parenState{}
 			st.linesRemaining = 0
 			st.provider = ""
+			if closed && endIdx+1 < len(clean) {
+				codeStart = endIdx + 1
+			} else {
+				return matches
+			}
+		} else {
+			// Still inside the open multi-line sink call: do not overwrite outer state
+			return matches
 		}
-		// Avoid overwriting outer multi-line tracker state with an inner call
-		return matches
 	}
 
-	codeOnly := stripInlineComment(clean)
+	codeOnly := stripInlineComment(clean[codeStart:])
 	for _, sp := range externalSinkPatterns {
 		locs := sp.re.FindAllStringIndex(codeOnly, -1)
 		for _, loc := range locs {
 			callStart := loc[0]
 			openParenIdx := loc[1] - 1
-			depth := 0
-			endIdx, closed := advanceParens(codeOnly, openParenIdx, &depth)
-			args := codeOnly[openParenIdx+1 : endIdx]
+			var ps parenState
+			endIdx, closed, args := advanceParensState(codeOnly, openParenIdx, &ps)
 
 			if term := firstSensitiveSinkTerm(args); term != "" {
 				fullEnd := endIdx
@@ -113,16 +131,16 @@ func (st *SinkTracker) ScanLine(line string) []RawMatch {
 					fullEnd++
 				}
 				matches = append(matches, RawMatch{
-					Start: callStart,
-					End:   fullEnd,
+					Start: bomLen + codeStart + callStart,
+					End:   bomLen + codeStart + fullEnd,
 					Value: codeOnly[callStart:fullEnd],
 					Note:  sp.provider + " (" + term + ")",
 				})
 			}
 
-			if !closed && depth > 0 && !st.active {
+			if !closed && ps.depth > 0 && !st.active {
 				st.active = true
-				st.depth = depth
+				st.state = ps
 				st.linesRemaining = maxMultiLineSinkDepthLines
 				st.provider = sp.provider
 			}
@@ -138,24 +156,131 @@ func FindSensitiveExternalSinks(line string) []RawMatch {
 	return st.ScanLine(line)
 }
 
-// RedactSinkSnippet redacts quoted strings (including unclosed multi-line backticks),
-// emails, and long numeric sequences so LGPD016 reports never leak raw PII.
+const redactedLiteralSentinel = "\x00LIT\x00"
+
+// RedactSinkSnippet redacts quoted strings (including unmatched multi-line backticks/quotes),
+// detected PII/API tokens/cards/CNS/IBAN/Pix/phones, emails, and long numeric sequences
+// so LGPD006 and LGPD016 reports never leak raw PII or secrets.
 func RedactSinkSnippet(snippet string) string {
-	redacted := quotedLiteralRegex.ReplaceAllString(snippet, `"<redacted>"`)
-	if idx := strings.IndexByte(redacted, '`'); idx != -1 {
-		redacted = redacted[:idx] + "`<redacted>`"
+	redacted := tripleQuotedLiteralRegex.ReplaceAllString(snippet, redactedLiteralSentinel)
+	redacted = quotedLiteralRegex.ReplaceAllString(redacted, redactedLiteralSentinel)
+
+	// Redact any unmatched/unclosed multi-line literal delimiters (backticks, triple quotes, quotes)
+	// so closing lines like "${user.cpf} card 4532 ... token sk_live_...`" never leak text before the delimiter.
+	for _, delim := range []string{"`", `"""`, `'''`, `"`, `'`} {
+		redacted = redactUnmatchedDelimiter(redacted, delim)
 	}
+
+	// Redact any remaining detected raw PII/API keys/cards/CNS/Pix/IBAN/phones in unquoted text
+	redacted = redactDetectedPIIAndTokens(redacted)
 	redacted = emailPreviewRegex.ReplaceAllString(redacted, "<redacted-email>")
-	return longNumPreviewRegex.ReplaceAllString(redacted, "<redacted-num>")
+	redacted = longNumPreviewRegex.ReplaceAllString(redacted, "<redacted-num>")
+	redacted = spacedNumPreviewRegex.ReplaceAllString(redacted, "<redacted-num>")
+
+	return strings.ReplaceAll(redacted, redactedLiteralSentinel, `"<redacted>"`)
+}
+
+func redactUnmatchedDelimiter(s, delim string) string {
+	idx := strings.Index(s, delim)
+	if idx == -1 {
+		return s
+	}
+	// For single quote, skip contractions/apostrophes embedded between two ASCII letters (e.g. don't)
+	if delim == "'" && idx > 0 && idx+1 < len(s) && isASCIILetter(s[idx-1]) && isASCIILetter(s[idx+1]) {
+		return s
+	}
+	after := strings.TrimSpace(s[idx+len(delim):])
+	// Closing delimiter of a multi-line literal (e.g. `...secret`);` or `...secret`,`)
+	if after == "" || strings.HasPrefix(after, ")") || strings.HasPrefix(after, ",") ||
+		strings.HasPrefix(after, ";") || strings.HasPrefix(after, "}") ||
+		strings.HasPrefix(after, "]") || strings.HasPrefix(after, "+") {
+		return redactedLiteralSentinel + s[idx+len(delim):]
+	}
+	before := s[:idx]
+	// Opening delimiter after a call/assignment prefix (e.g. `console.log(\`secret...`)
+	if strings.ContainsAny(before, "(=:") && !strings.Contains(before, "${") {
+		return before + redactedLiteralSentinel
+	}
+	// Ambiguous unmatched quote/backtick: safely redact the entire snippet
+	return redactedLiteralSentinel
+}
+
+func isASCIILetter(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
+}
+
+func redactDetectedPIIAndTokens(s string) string {
+	type rep struct {
+		start int
+		end   int
+		val   string
+	}
+	var reps []rep
+	overlaps := func(start, end int) bool {
+		for _, r := range reps {
+			if start < r.end && end > r.start {
+				return true
+			}
+		}
+		return false
+	}
+	addAll := func(matches []RawMatch, placeholder string) {
+		for _, m := range matches {
+			if !overlaps(m.Start, m.End) {
+				reps = append(reps, rep{m.Start, m.End, placeholder})
+			}
+		}
+	}
+
+	addAll(FindPrivateKeyHeaders(s), "<redacted-key>")
+	addAll(FindPaymentGatewayTokens(s), "<redacted-token>")
+	addAll(FindMessagingTokens(s), "<redacted-token>")
+	addAll(FindPix(s), "<redacted-pix>")
+	addAll(FindCNS(s), "<redacted-cns>")
+	addAll(FindCreditCards(s), "<redacted-card>")
+	addAll(FindCNPJs(s), "<redacted-cnpj>")
+	addAll(FindCNHs(s), "<redacted-cnh>")
+	addAll(FindPIS(s), "<redacted-pis>")
+	addAll(FindVoterIDs(s), "<redacted-doc>")
+	addAll(FindBankAccounts(s), "<redacted-bank>")
+	addAll(FindBankAccountFieldSpans(s), "<redacted-bank>")
+	addAll(FindCPFs(s), "<redacted-cpf>")
+	addAll(FindAllEmails(s), "<redacted-email>")
+	addAll(FindBRPhones(s), "<redacted-phone>")
+
+	if len(reps) == 0 {
+		return s
+	}
+	sort.Slice(reps, func(i, j int) bool { return reps[i].start < reps[j].start })
+	var b strings.Builder
+	b.Grow(len(s))
+	pos := 0
+	for _, r := range reps {
+		if r.start < pos {
+			continue
+		}
+		b.WriteString(s[pos:r.start])
+		b.WriteString(r.val)
+		pos = r.end
+	}
+	b.WriteString(s[pos:])
+	return b.String()
+}
+
+func cleanSegmentForTermSearch(segment string) string {
+	inspected := stripStaticStrings(segment)
+	// Strip error/exception class and sentinel identifiers before splitting camelCase
+	inspected = errorIdentRegex.ReplaceAllString(inspected, " ")
+	// Split camelCase and acronym boundaries (e.g. stopToken -> stop Token, CPFNumber -> CPF Number)
+	inspected = splitCamelCaseForSearch(inspected)
+	// Two passes strip adjacent benign compounds like "{next_token,prev_token}" cleanly
+	inspected = benignTokenCompounds.ReplaceAllString(inspected, "${1} ${2}")
+	inspected = benignTokenCompounds.ReplaceAllString(inspected, "${1} ${2}")
+	return strings.ToLower(inspected)
 }
 
 func firstSensitiveSinkTerm(segment string) string {
-	inspected := stripStaticStrings(segment)
-	// Split camelCase and acronym boundaries first (e.g. stopToken -> stop Token, CPFNumber -> CPF Number)
-	inspected = splitCamelCaseForSearch(inspected)
-	inspected = benignTokenCompounds.ReplaceAllString(inspected, " ")
-	lower := strings.ToLower(inspected)
-
+	lower := cleanSegmentForTermSearch(segment)
 	for _, term := range sensitiveSinkTerms {
 		if containsWord(lower, term) {
 			return term
@@ -186,13 +311,13 @@ func stripStaticStrings(s string) string {
 
 		keep := false
 		replacement := " "
-		isFString := loc[0] > 0 && (s[loc[0]-1] == 'f' || s[loc[0]-1] == 'F') && strings.Contains(lit, "{")
+		isFString := isFStringQuotePrefix(s, loc[0]) && strings.Contains(lit, "{")
 		if strings.Contains(lit, "${") {
 			// JS/TS template literal: inspect only the interpolated ${...} expressions,
 			// never the static prose ("Senha incorreta para ${ip}" -> "ip").
 			replacement = " " + extractInterpolations(lit, "${") + " "
 		} else if isFString {
-			// Python f-string: inspect only {...} expressions.
+			// Python f-string (f/fr/rf) or C# $"..." interpolated string: inspect only {...} expressions.
 			replacement = " " + extractInterpolations(lit, "{") + " "
 		} else if strings.HasPrefix(rest, ":") && prevCh != '?' {
 			// Keep quoted dictionary/JSON keys like "cpf": val, but NOT ternary expressions (? "Senha": ...)

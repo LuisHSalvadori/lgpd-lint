@@ -214,3 +214,67 @@ func TestCLIInventoryAndBaselineFlow(t *testing.T) {
 		t.Fatalf("expected exit code 1 scanning multiple positional args (f1 clean, f2 dirty), got %d", code)
 	}
 }
+
+func TestCLISealAndUnsealZeroCountStillWritesOutFile(t *testing.T) {
+	dir := t.TempDir()
+	envFile := filepath.Join(dir, ".env")
+	orig := "APP_NAME=demo\n"
+	if err := os.WriteFile(envFile, []byte(orig), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// seal with --keys matching nothing must still write --out and warn on stderr
+	sealOut := filepath.Join(dir, "nested", ".env.sealed")
+	var stdout, stderr bytes.Buffer
+	code := run([]string{"seal", envFile, "--keys", "NONEXISTENT", "--passphrase-stdin", "--out", sealOut}, strings.NewReader("master-key\n"), &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("expected exit code 0 for seal with count=0, got %d (stderr: %s)", code, stderr.String())
+	}
+	if !strings.Contains(stderr.String(), "Aviso:") {
+		t.Errorf("expected warning on stderr, got: %q", stderr.String())
+	}
+	gotSeal, err := os.ReadFile(sealOut)
+	if err != nil || string(gotSeal) != orig {
+		t.Fatalf("expected --out file to exist with unchanged content: err=%v got=%q", err, string(gotSeal))
+	}
+
+	// unseal with 0 encrypted vars must still write --out and warn on stderr
+	unsealOut := filepath.Join(dir, "nested2", ".env.unsealed")
+	stdout.Reset()
+	stderr.Reset()
+	code = run([]string{"unseal", envFile, "--passphrase-stdin", "--out", unsealOut}, strings.NewReader("master-key\n"), &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("expected exit code 0 for unseal with count=0, got %d (stderr: %s)", code, stderr.String())
+	}
+	if !strings.Contains(stderr.String(), "Aviso:") {
+		t.Errorf("expected warning on stderr, got: %q", stderr.String())
+	}
+	gotUnseal, err := os.ReadFile(unsealOut)
+	if err != nil || string(gotUnseal) != orig {
+		t.Fatalf("expected --out file to exist with unchanged content: err=%v got=%q", err, string(gotUnseal))
+	}
+}
+
+func TestCLIAtomicWriteNestedReportDir(t *testing.T) {
+	dir := t.TempDir()
+	outPath := filepath.Join(dir, "reports", "lgpd.sarif")
+	if err := atomicWriteFile(outPath, []byte(`{"version":"2.1.0"}`), 0o644); err != nil {
+		t.Fatalf("atomicWriteFile failed: %v", err)
+	}
+	if _, err := os.Stat(outPath); err != nil {
+		t.Fatalf("expected report file to exist: %v", err)
+	}
+}
+
+func TestCLIMCPRootFlag(t *testing.T) {
+	dir := t.TempDir()
+	var stdout, stderr bytes.Buffer
+	req := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"lgpd_scan","arguments":{"path":".."}}}` + "\n"
+	code := run([]string{"mcp", "--root", dir}, strings.NewReader(req), &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("expected exit code 0 for mcp --root, got %d (stderr: %s)", code, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "-32602") {
+		t.Fatalf("expected JSON-RPC -32602 error for path escaping --root, got: %s", stdout.String())
+	}
+}

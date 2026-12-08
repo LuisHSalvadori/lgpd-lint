@@ -35,7 +35,7 @@ Percorre o projeto (ignorando `.git`, `node_modules`, binários e regras do `.lg
 | `LGPD012` | `HIGH` | **Título de Eleitor** válido (12 dígitos TSE + UF válida) |
 | `LGPD013` | `HIGH` | **IBAN brasileiro** válido (Mod-97) e pares estruturados de **agência + conta bancária** |
 | `LGPD014` | `CRITICAL` | **Tokens de mensageria e e-mail** (WhatsApp/Meta Cloud API, Z-API, Evolution API, SendGrid, Resend, Twilio, Telegram Bot) |
-| `LGPD015` | `CRITICAL` | **Chaves privadas PEM** e **certificados digitais ICP-Brasil A1** (`.pfx` / `.p12`) |
+| `LGPD015` | `CRITICAL` | **Chaves privadas PEM/PGP** e **certificados digitais ICP-Brasil A1** (`.pfx` / `.p12`) |
 | `LGPD016` | `HIGH` | **Envio de PII para SDKs externos de IA/Observabilidade** (OpenAI, Anthropic, Gemini, LangChain, Sentry, Datadog, Bugsnag, NewRelic — Res. ANPD nº 19/2024) |
 
 ```bash

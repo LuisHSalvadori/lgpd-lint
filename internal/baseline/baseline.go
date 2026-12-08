@@ -9,7 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
+	"path"
 	"sort"
 	"strconv"
 	"strings"
@@ -89,6 +89,14 @@ func Load(path string) (File, error) {
 	}
 	defer f.Close()
 
+	ffi, err := f.Stat()
+	if err != nil {
+		return b, err
+	}
+	if !ffi.Mode().IsRegular() || !os.SameFile(fi, ffi) {
+		return b, fmt.Errorf("recusado: arquivo de baseline %q foi alterado ou não é um arquivo regular", path)
+	}
+
 	data, err := io.ReadAll(io.LimitReader(f, maxBaselineSize+1))
 	if err != nil {
 		return b, err
@@ -146,7 +154,8 @@ func computeFingerprints(findings []detector.Finding) []string {
 	out := make([]string, len(findings))
 
 	for i, f := range findings {
-		normFile := strings.TrimPrefix(filepath.ToSlash(filepath.Clean(f.File)), "./")
+		normFile := strings.ReplaceAll(f.File, `\`, "/")
+		normFile = strings.TrimPrefix(path.Clean(normFile), "./")
 		ctxHash := f.ContextHash
 		if ctxHash == "" {
 			// Deterministic fallback if ContextHash wasn't populated

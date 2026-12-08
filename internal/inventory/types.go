@@ -281,10 +281,11 @@ func ClassifyField(fieldName, fieldType string) (fieldClass, bool) {
 	}
 
 	// 7. Brazilian Official Government IDs (Art. 5º I & Art. 46) — HIGH
+	isCloudRG := tokSet["rg"] && (tokSet["azure"] || tokSet["aws"] || tokSet["gcp"] || tokSet["cloud"] || tokSet["resource"])
 	if matchesAnyPhrase(joined, tokSet, []string{
-		"cpf", "rg", "registro_geral", "cnh", "pis", "pasep", "nis", "nit",
+		"cpf", "registro_geral", "cnh", "pis", "pasep", "nis", "nit",
 		"titulo_eleitor", "passaporte", "passport", "ctps",
-	}) {
+	}) || (!isCloudRG && tokSet["rg"]) {
 		return fieldClass{
 			category:    CategoryCommon,
 			subCategory: "Documento Oficial",
@@ -348,7 +349,13 @@ func matchesAnyPhrase(joined string, tokSet map[string]bool, phrases []string) b
 }
 
 func isStateSuffix(last string) bool {
-	return last == "verified" || last == "confirmed" || last == "valid" || last == "enabled" || last == "approved" || last == "flag" || last == "count"
+	switch last {
+	case "verified", "confirmed", "valid", "enabled", "approved", "flag", "count",
+		"attempts", "policy", "subject", "template", "format", "mask", "provider",
+		"length", "min", "max":
+		return true
+	}
+	return false
 }
 
 func isIgnoredField(tokens []string, fieldType string) bool {
@@ -364,7 +371,8 @@ func isIgnoredField(tokens []string, fieldType string) bool {
 	if first == "is" || first == "has" || first == "can" || first == "allow" || first == "enable" {
 		return true
 	}
-	if isStateSuffix(last) {
+	// Preserve biometric templates (e.g. facial_template, biometric_template) while filtering email/message templates
+	if isStateSuffix(last) && !(last == "template" && (toksContain(tokens, "facial") || toksContain(tokens, "biometric") || toksContain(tokens, "biometria"))) {
 		return true
 	}
 
@@ -387,6 +395,15 @@ func isIgnoredField(tokens []string, fieldType string) bool {
 		}
 	}
 
+	return false
+}
+
+func toksContain(tokens []string, target string) bool {
+	for _, t := range tokens {
+		if t == target {
+			return true
+		}
+	}
 	return false
 }
 

@@ -113,3 +113,54 @@ func TestSealAADPreventsKeySwapAndHandlesEnvEdgeCases(t *testing.T) {
 		t.Fatal("SECURITY FAILURE: swapped ciphertext between keys decrypted without error!")
 	}
 }
+
+func TestSealUnsealMultilineQuotedValues(t *testing.T) {
+	env := "APP_NAME=demo\n" +
+		"PRIVATE_KEY=\"-----BEGIN PRIVATE KEY-----\n" +
+		"MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC\n" +
+		"-----END PRIVATE KEY-----\"\n" +
+		"SINGLE_ML='line1\nline2'\n"
+	pass := "chave-mestra"
+
+	sealed, count, err := SealEnv(env, pass, map[string]bool{"PRIVATE_KEY": true, "SINGLE_ML": true})
+	if err != nil {
+		t.Fatalf("SealEnv failed: %v", err)
+	}
+	if count != 2 {
+		t.Fatalf("expected 2 sealed multiline keys, got %d:\n%s", count, sealed)
+	}
+	if strings.Contains(sealed, "BEGIN PRIVATE KEY") || strings.Contains(sealed, "MIIEvQIBADAN") || strings.Contains(sealed, "line2") {
+		t.Fatalf("multiline secret leaked plaintext lines after SealEnv:\n%s", sealed)
+	}
+
+	unsealed, uCount, err := UnsealEnv(sealed, pass)
+	if err != nil {
+		t.Fatalf("UnsealEnv failed: %v", err)
+	}
+	if uCount != 2 {
+		t.Fatalf("expected 2 unsealed keys, got %d", uCount)
+	}
+	if !strings.Contains(unsealed, `PRIVATE_KEY="-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC\n-----END PRIVATE KEY-----"`) {
+		t.Fatalf("unexpected unsealed PEM value:\n%s", unsealed)
+	}
+	if !strings.Contains(unsealed, `SINGLE_ML="line1\nline2"`) {
+		t.Fatalf("unexpected unsealed SINGLE_ML value:\n%s", unsealed)
+	}
+}
+
+func TestUnsealPreservesSingleQuoteSafetyForDollarValues(t *testing.T) {
+	env := "API_SECRET='p@ss$USER$123'\n"
+	pass := "chave-mestra"
+
+	sealed, count, err := SealEnv(env, pass, nil)
+	if err != nil || count != 1 {
+		t.Fatalf("SealEnv failed: count=%d err=%v", count, err)
+	}
+	unsealed, uCount, err := UnsealEnv(sealed, pass)
+	if err != nil || uCount != 1 {
+		t.Fatalf("UnsealEnv failed: count=%d err=%v", uCount, err)
+	}
+	if unsealed != env {
+		t.Fatalf("expected single-quoted $ value to be preserved:\nwant: %q\ngot:  %q", env, unsealed)
+	}
+}

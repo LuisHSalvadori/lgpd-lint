@@ -206,7 +206,14 @@ func isTrackerExt(ext, path string) bool {
 }
 
 func isTestFile(p string) bool {
-	lower := strings.ToLower(filepath.Base(p))
+	slash := strings.ToLower(filepath.ToSlash(p))
+	parts := strings.Split(slash, "/")
+	for _, seg := range parts[:len(parts)-1] {
+		if seg == "__tests__" || seg == "__mocks__" || seg == "testdata" {
+			return true
+		}
+	}
+	lower := parts[len(parts)-1]
 	return strings.HasSuffix(lower, "_test.go") ||
 		strings.HasSuffix(lower, ".spec.ts") ||
 		strings.HasSuffix(lower, ".test.ts") ||
@@ -382,10 +389,13 @@ func extractGoFieldTag(tag *ast.BasicLit) string {
 	return ""
 }
 
-// --- 2. SQL DDL Parser (CREATE TABLE, block comments, single-line & multi-line) ---
+// --- 2. SQL DDL Parser (CREATE TABLE, ALTER TABLE ADD COLUMN, block comments, single-line & multi-line) ---
 
 var (
 	sqlCreateTableRegex = regexp.MustCompile(`(?i)^\s*CREATE\s+(?:TEMP(?:ORARY)?\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:["` + "`" + `\[]?[a-zA-Z0-9_]+["` + "`" + `\]]?\.)?["` + "`" + `\[]?([a-zA-Z0-9_]+)["` + "`" + `\]]?`)
+	sqlAlterTableRegex  = regexp.MustCompile(`(?i)^\s*ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?(?:["` + "`" + `\[]?[a-zA-Z0-9_]+["` + "`" + `\]]?\.)?["` + "`" + `\[]?([a-zA-Z0-9_]+)["` + "`" + `\]]?(.*)$`)
+	sqlAddColumnRegex   = regexp.MustCompile(`(?i)\bADD\s+(?:COLUMN\s+)?(?:IF\s+NOT\s+EXISTS\s+)?["` + "`" + `\[]?([a-zA-Z_][a-zA-Z0-9_]*)["` + "`" + `\]]?\s+([a-zA-Z0-9_]+(?:\([^)]*\))?)`)
+	sqlCTASRegex        = regexp.MustCompile(`(?i)\bAS\s+(?:SELECT|WITH|\()`)
 	sqlColumnRegex      = regexp.MustCompile(`^\s*["` + "`" + `\[]?([a-zA-Z_][a-zA-Z0-9_]*)["` + "`" + `\]]?\s+([a-zA-Z0-9_]+(?:\([^)]*\))?)`)
 	sqlSkipKeywords     = map[string]bool{
 		"constraint": true, "primary": true, "foreign": true, "unique": true,
@@ -399,9 +409,26 @@ func parseSQLDDL(src []byte) []rawField {
 	lineNum := 0
 	inTable := false
 	waitingOpenParen := false
+	tableIgnored := false
 	tableName := ""
 	parenDepth := 0
 	inBlockComment := false
+	alterTableName := ""
+	alterIgnored := false
+
+	extractAlterAddColumns := func(seg, tbl string, lnum int) {
+		for _, m := range sqlAddColumnRegex.FindAllStringSubmatch(seg, -1) {
+			if len(m) == 3 && !sqlSkipKeywords[strings.ToLower(m[1])] {
+				out = append(out, rawField{
+					source:    "SQL",
+					entity:    tbl,
+					field:     m[1],
+					fieldType: m[2],
+					line:      lnum,
+				})
+			}
+		}
+	}
 
 	for sc.Scan() {
 		lineNum++
@@ -414,47 +441,108 @@ func parseSQLDDL(src []byte) []rawField {
 		}
 
 		if waitingOpenParen {
-			if idx := strings.IndexByte(clean, '('); idx != -1 {
+			openIdx := strings.IndexByte(clean, '(')
+			semiIdx := strings.IndexByte(clean, ';')
+			// If a semicolon or CTAS ("AS SELECT ...") appears before '(', abort waiting so next table isn't hijacked
+			if sqlCTASRegex.MatchString(clean) || (semiIdx != -1 && (openIdx == -1 || semiIdx < openIdx)) {
+				waitingOpenParen = false
+				tableIgnored = false
+				tableName = ""
+				continue
+			}
+			if openIdx != -1 {
 				inTable = true
 				waitingOpenParen = false
-				rest := clean[idx:]
+				if ignored {
+					tableIgnored = true
+				}
+				rest := clean[openIdx:]
 				parenDepth = countParens(rest)
 				if parenDepth <= 0 {
-					// Single-line columns inside (...)
-					extractInlineSQLColumns(rest, tableName, lineNum, &out)
+					if !tableIgnored && !ignored {
+						extractInlineSQLColumns(rest, tableName, lineNum, &out)
+					}
 					inTable = false
+					tableIgnored = false
 					tableName = ""
 					parenDepth = 0
+				} else if !tableIgnored && !ignored {
+					// Parse any columns declared on the opening '(' line itself
+					if afterOpen := strings.TrimSpace(rest[1:]); afterOpen != "" {
+						extractSQLColumnsFromFragment(afterOpen, tableName, lineNum, &out)
+					}
 				}
 			}
 			continue
 		}
 
 		if !inTable {
+			// Continue a multi-line ALTER TABLE statement
+			if alterTableName != "" {
+				if !alterIgnored && !ignored {
+					extractAlterAddColumns(clean, alterTableName, lineNum)
+				}
+				if strings.Contains(clean, ";") {
+					alterTableName = ""
+					alterIgnored = false
+				}
+				continue
+			}
+
 			if m := sqlCreateTableRegex.FindStringSubmatchIndex(clean); len(m) >= 4 {
 				tableName = clean[m[2]:m[3]]
+				tableIgnored = ignored
 				afterName := clean[m[1]:]
-				if idx := strings.IndexByte(afterName, '('); idx != -1 {
+				if sqlCTASRegex.MatchString(afterName) {
+					tableName = ""
+					tableIgnored = false
+					continue
+				}
+				openIdx := strings.IndexByte(afterName, '(')
+				semiIdx := strings.IndexByte(afterName, ';')
+				if openIdx != -1 && (semiIdx == -1 || openIdx < semiIdx) {
 					inTable = true
-					rest := afterName[idx:]
+					rest := afterName[openIdx:]
 					parenDepth = countParens(rest)
 					if parenDepth <= 0 {
-						if !ignored {
+						if !tableIgnored && !ignored {
 							extractInlineSQLColumns(rest, tableName, lineNum, &out)
 						}
 						inTable = false
+						tableIgnored = false
 						tableName = ""
 						parenDepth = 0
+					} else if !tableIgnored && !ignored {
+						// Parse columns starting on the opening "CREATE TABLE t (col ..." line
+						if afterOpen := strings.TrimSpace(rest[1:]); afterOpen != "" {
+							extractSQLColumnsFromFragment(afterOpen, tableName, lineNum, &out)
+						}
 					}
-				} else {
+				} else if semiIdx == -1 {
 					waitingOpenParen = true
+				} else {
+					tableName = ""
+					tableIgnored = false
+				}
+				continue
+			}
+
+			if m := sqlAlterTableRegex.FindStringSubmatch(clean); len(m) == 3 {
+				tbl := m[1]
+				rest := m[2]
+				if !ignored {
+					extractAlterAddColumns(rest, tbl, lineNum)
+				}
+				if !strings.Contains(rest, ";") {
+					alterTableName = tbl
+					alterIgnored = ignored
 				}
 			}
 			continue
 		}
 
 		// Inside CREATE TABLE: only parse top-level column definitions (parenDepth == 1)
-		if parenDepth == 1 && !ignored && !strings.HasPrefix(trimmed, ")") {
+		if parenDepth == 1 && !tableIgnored && !ignored && !strings.HasPrefix(trimmed, ")") {
 			if m := sqlColumnRegex.FindStringSubmatch(clean); len(m) == 3 {
 				col := m[1]
 				if !sqlSkipKeywords[strings.ToLower(col)] {
@@ -472,6 +560,7 @@ func parseSQLDDL(src []byte) []rawField {
 		parenDepth += countParens(clean)
 		if parenDepth <= 0 {
 			inTable = false
+			tableIgnored = false
 			tableName = ""
 			parenDepth = 0
 		}
@@ -510,12 +599,15 @@ func extractInlineSQLColumns(parenBody, tableName string, lineNum int, out *[]ra
 	if closeIdx <= open {
 		return
 	}
-	inner := parenBody[open+1 : closeIdx]
+	extractSQLColumnsFromFragment(parenBody[open+1:closeIdx], tableName, lineNum, out)
+}
+
+func extractSQLColumnsFromFragment(inner, tableName string, lineNum int, out *[]rawField) {
 	// Split top-level commas only (so DECIMAL(10, 2) or 'a, b' are kept intact)
 	var parts []string
 	start := 0
-	depth = 0
-	inSingle = false
+	depth := 0
+	inSingle := false
 	for i := 0; i < len(inner); i++ {
 		c := inner[i]
 		if c == '\'' {
@@ -558,6 +650,7 @@ func extractInlineSQLColumns(parenBody, tableName string, lineNum int, out *[]ra
 
 func stripSQLComments(line string, inBlock *bool) string {
 	var b strings.Builder
+	inSingle := false
 	for i := 0; i < len(line); i++ {
 		if *inBlock {
 			if line[i] == '*' && i+1 < len(line) && line[i+1] == '/' {
@@ -566,13 +659,20 @@ func stripSQLComments(line string, inBlock *bool) string {
 			}
 			continue
 		}
-		if line[i] == '/' && i+1 < len(line) && line[i+1] == '*' {
-			*inBlock = true
-			i++
+		if line[i] == '\'' {
+			inSingle = !inSingle
+			b.WriteByte(line[i])
 			continue
 		}
-		if line[i] == '-' && i+1 < len(line) && line[i+1] == '-' {
-			break
+		if !inSingle {
+			if line[i] == '/' && i+1 < len(line) && line[i+1] == '*' {
+				*inBlock = true
+				i++
+				continue
+			}
+			if line[i] == '-' && i+1 < len(line) && line[i+1] == '-' {
+				break
+			}
 		}
 		b.WriteByte(line[i])
 	}
@@ -608,24 +708,47 @@ var (
 	prismaTableMapRe = regexp.MustCompile(`@@map\("([^"]+)"\)`)
 )
 
+func stripPrismaLineComment(line string) string {
+	inDouble := false
+	for i := 0; i < len(line); i++ {
+		c := line[i]
+		if c == '\\' && inDouble {
+			i++
+			continue
+		}
+		if c == '"' {
+			inDouble = !inDouble
+			continue
+		}
+		if !inDouble && c == '/' && i+1 < len(line) && line[i+1] == '/' {
+			return line[:i]
+		}
+	}
+	return line
+}
+
 func parsePrisma(src []byte) []rawField {
 	var out []rawField
 	sc := newLargeScanner(src)
 	lineNum := 0
 	inModel := false
+	modelIgnored := false
 	modelName := ""
 	modelStartIdx := 0
 
 	for sc.Scan() {
 		lineNum++
-		line := strings.TrimPrefix(sc.Text(), "\uFEFF")
+		rawLine := strings.TrimPrefix(sc.Text(), "\uFEFF")
+		ignored := strings.Contains(rawLine, "lgpd-lint:ignore")
+		line := stripPrismaLineComment(rawLine)
 		trimmed := strings.TrimSpace(line)
-		if trimmed == "" || strings.HasPrefix(trimmed, "//") {
+		if trimmed == "" {
 			continue
 		}
 		if !inModel {
 			if m := prismaModelRegex.FindStringSubmatch(line); len(m) == 2 {
 				inModel = true
+				modelIgnored = ignored
 				modelName = m[1]
 				modelStartIdx = len(out)
 			}
@@ -633,10 +756,11 @@ func parsePrisma(src []byte) []rawField {
 		}
 		if strings.HasPrefix(trimmed, "}") {
 			inModel = false
+			modelIgnored = false
 			modelName = ""
 			continue
 		}
-		if strings.Contains(line, "lgpd-lint:ignore") {
+		if modelIgnored || ignored {
 			continue
 		}
 		if m := prismaTableMapRe.FindStringSubmatch(line); len(m) == 2 {
@@ -674,8 +798,8 @@ func parsePrisma(src []byte) []rawField {
 // --- 4. TypeScript Interface / Type / Class Parser ---
 
 var (
-	tsEntityRegex = regexp.MustCompile(`^\s*(?:export\s+)?(?:default\s+)?(?:declare\s+)?(?:abstract\s+)?(?:interface|class|type)\s+([A-Za-z_][A-Za-z0-9_]*)[^{]*\{`)
-	tsPropRegex   = regexp.MustCompile(`^\s*(?:public\s+|private\s+|protected\s+|readonly\s+)*([a-zA-Z_][a-zA-Z0-9_]*)[?!]?\s*:\s*([^;=,{/]+)`)
+	tsEntityRegex = regexp.MustCompile(`^\s*(?:export\s+)?(?:default\s+)?(?:declare\s+)?(?:abstract\s+)?(interface|class|type)\s+([A-Za-z_][A-Za-z0-9_]*)[^{]*\{`)
+	tsPropRegex   = regexp.MustCompile(`^\s*(?:public\s+|private\s+|protected\s+|readonly\s+|declare\s+|static\s+|override\s+)*([a-zA-Z_][a-zA-Z0-9_]*)[?!]?\s*:\s*([^;=,{/]+)`)
 )
 
 func parseTypeScript(src []byte) []rawField {
@@ -683,6 +807,7 @@ func parseTypeScript(src []byte) []rawField {
 	sc := newLargeScanner(src)
 	lineNum := 0
 	inEntity := false
+	isClass := false
 	entityIgnored := false
 	entityName := ""
 	depth := 0
@@ -699,16 +824,19 @@ func parseTypeScript(src []byte) []rawField {
 		}
 
 		if !inEntity {
-			if m := tsEntityRegex.FindStringSubmatchIndex(clean); len(m) >= 4 {
-				entityName = clean[m[2]:m[3]]
+			if m := tsEntityRegex.FindStringSubmatchIndex(clean); len(m) >= 6 {
+				kind := clean[m[2]:m[3]]
+				entityName = clean[m[4]:m[5]]
+				isClass = kind == "class"
 				entityIgnored = ignoredLine
 				delta := countBraces(clean)
 				if delta <= 0 {
-					// Single-line type/interface: export type Login = { email: string; password: string };
+					// Single-line type/interface/class: export type Login = { email: string; password: string };
 					if !entityIgnored {
 						extractInlineTSProps(clean, entityName, lineNum, &out)
 					}
 					entityName = ""
+					isClass = false
 				} else {
 					inEntity = true
 					depth = delta
@@ -717,19 +845,31 @@ func parseTypeScript(src []byte) []rawField {
 			continue
 		}
 
-		if !entityIgnored && !ignoredLine && depth >= 1 && !strings.HasPrefix(trimmed, "[") {
+		// Inside classes, only extract direct class-level properties (depth == 1) to skip method-body object literals.
+		// Inside interfaces/types, allow nested inline object types (depth >= 1).
+		allowDepth := depth >= 1
+		if isClass {
+			allowDepth = depth == 1
+		}
+		if !entityIgnored && !ignoredLine && allowDepth && !strings.HasPrefix(trimmed, "[") {
 			// Skip methods (where '(' appears before ':'), but allow trailing comments or union types like (string | Date)
 			colonIdx := strings.IndexByte(trimmed, ':')
 			parenIdx := strings.IndexByte(trimmed, '(')
 			if colonIdx > 0 && (parenIdx == -1 || parenIdx > colonIdx) {
 				if m := tsPropRegex.FindStringSubmatch(clean); len(m) == 3 {
-					out = append(out, rawField{
-						source:    "TypeScript",
-						entity:    entityName,
-						field:     m[1],
-						fieldType: strings.TrimSpace(m[2]),
-						line:      lineNum,
-					})
+					fieldType := strings.TrimSpace(m[2])
+					// Inside classes, skip object-literal style string-value entries if any appear
+					if isClass && (strings.HasPrefix(fieldType, `"`) || strings.HasPrefix(fieldType, "'") || strings.HasPrefix(fieldType, "`")) {
+						// skip non-type string literal value
+					} else {
+						out = append(out, rawField{
+							source:    "TypeScript",
+							entity:    entityName,
+							field:     m[1],
+							fieldType: fieldType,
+							line:      lineNum,
+						})
+					}
 				}
 			}
 		}
@@ -737,6 +877,7 @@ func parseTypeScript(src []byte) []rawField {
 		depth += countBraces(clean)
 		if depth <= 0 {
 			inEntity = false
+			isClass = false
 			entityIgnored = false
 			entityName = ""
 			depth = 0
@@ -853,9 +994,69 @@ func countBraces(s string) int {
 var (
 	pyClassRegex      = regexp.MustCompile(`^(\s*)class\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?:\([^)]*\))?\s*:`)
 	pyTypedFieldRegex = regexp.MustCompile(`^(\s+)([a-zA-Z_][a-zA-Z0-9_]*)\s*:\s*([^=#\n]+)`)
-	// Matches Django models.CharField(...), SQLAlchemy Column(...)/sa.Column(...)/db.Column(...), mapped_column(...), Field(...)
-	pyORMFieldRegex = regexp.MustCompile(`^(\s+)([a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*(?:models\.([A-Za-z0-9_]+)|(?:(?:db|sa|sqlalchemy)\.)?Column|mapped_column|(?:sqlmodel\.)?Field)\s*\(([^)\n]*)`)
+	// Matches Django models.CharField(...) or direct CharField(...), SQLAlchemy Column(...)/sa.Column(...)/db.Column(...), mapped_column(...), Field(...)
+	pyORMFieldRegex = regexp.MustCompile(`^(\s+)([a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*(?:models\.([A-Za-z0-9_]+)|([A-Z][A-Za-z0-9_]*Field)|(?:(?:db|sa|sqlalchemy)\.)?Column|mapped_column|(?:sqlmodel\.)?Field)\s*\(([^)\n]*)`)
 )
+
+// advancePyTripleQuote updates multi-line Python triple-quote state across arbitrary lines
+// (including assigned or raw triple-quoted strings like `help = r"""..."""`), while
+// ignoring triple quotes inside # comments or single-line quoted strings.
+// Returns true if the line started inside or was wholly consumed by a triple-quoted string.
+func advancePyTripleQuote(line string, inTriple *bool, delim *byte) bool {
+	startedInside := *inTriple
+	i := 0
+	inSingle := false
+	inDouble := false
+
+	for i < len(line) {
+		c := line[i]
+		if *inTriple {
+			if c == '\\' {
+				i += 2
+				continue
+			}
+			if c == *delim && i+2 < len(line) && line[i+1] == *delim && line[i+2] == *delim {
+				*inTriple = false
+				*delim = 0
+				i += 3
+				continue
+			}
+			i++
+			continue
+		}
+
+		if inSingle || inDouble {
+			if c == '\\' {
+				i += 2
+				continue
+			}
+			if c == '\'' && inSingle {
+				inSingle = false
+			} else if c == '"' && inDouble {
+				inDouble = false
+			}
+			i++
+			continue
+		}
+
+		if c == '#' {
+			break
+		}
+		if (c == '"' || c == '\'') && i+2 < len(line) && line[i+1] == c && line[i+2] == c {
+			*inTriple = true
+			*delim = c
+			i += 3
+			continue
+		}
+		if c == '\'' {
+			inSingle = true
+		} else if c == '"' {
+			inDouble = true
+		}
+		i++
+	}
+	return startedInside
+}
 
 func parsePython(src []byte) []rawField {
 	var out []rawField
@@ -866,36 +1067,48 @@ func parsePython(src []byte) []rawField {
 	classIndent := 0
 	fieldIndent := -1
 	skipIndent := -1
-	inDocstring := false
-	docDelim := ""
+	inTriple := false
+	var tripleDelim byte
+	var pendingField *rawField
+
+	flushPending := func(fType string) {
+		if pendingField == nil {
+			return
+		}
+		if fType == "" {
+			fType = "Column"
+		}
+		pendingField.fieldType = fType
+		out = append(out, *pendingField)
+		pendingField = nil
+	}
 
 	for sc.Scan() {
 		lineNum++
 		line := strings.TrimPrefix(sc.Text(), "\uFEFF")
 		trimmed := strings.TrimSpace(line)
 
-		// Track triple-quoted docstrings so unindented lines inside them don't break class state
-		if inDocstring {
-			if strings.Contains(trimmed, docDelim) {
-				inDocstring = false
-				docDelim = ""
-			}
+		// Track triple-quoted strings (docstrings, assigned help = r"""...""", etc.)
+		if advancePyTripleQuote(line, &inTriple, &tripleDelim) {
+			continue
+		}
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
 			continue
 		}
 		if strings.HasPrefix(trimmed, `"""`) || strings.HasPrefix(trimmed, `'''`) {
-			delim := trimmed[:3]
-			if strings.Count(trimmed, delim) == 1 {
-				inDocstring = true
-				docDelim = delim
-			}
-			continue
-		}
-
-		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
 			continue
 		}
 
 		indent := len(line) - len(strings.TrimLeft(line, " \t"))
+
+		// Resolve multi-line Column(\n Boolean\n ) type on the first argument line
+		if pendingField != nil {
+			if indent > fieldIndent && !strings.HasPrefix(trimmed, ")") {
+				flushPending(extractPyColumnType(trimmed))
+				continue
+			}
+			flushPending("Column")
+		}
 
 		if skipIndent >= 0 {
 			if indent > skipIndent {
@@ -908,6 +1121,13 @@ func parsePython(src []byte) []rawField {
 			newIndent := len(m[1])
 			// Nested helper classes (Meta, Config, TextChoices) do NOT overwrite the outer model
 			if inClass && newIndent > classIndent {
+				skipIndent = newIndent
+				continue
+			}
+			if strings.Contains(line, "lgpd-lint:ignore") {
+				inClass = false
+				className = ""
+				fieldIndent = -1
 				skipIndent = newIndent
 				continue
 			}
@@ -945,10 +1165,24 @@ func parsePython(src []byte) []rawField {
 			continue
 		}
 
-		if m := pyORMFieldRegex.FindStringSubmatch(line); len(m) == 5 {
+		if m := pyORMFieldRegex.FindStringSubmatch(line); len(m) == 6 {
 			fType := m[3]
 			if fType == "" {
-				fType = extractPyColumnType(m[4])
+				fType = m[4]
+			}
+			if fType == "" {
+				argsOnLine := strings.TrimSpace(m[5])
+				if argsOnLine == "" && !strings.Contains(line[strings.IndexByte(line, '('):], ")") {
+					// Multi-line Column(\n Type\n ): defer emission to capture type on next line
+					pendingField = &rawField{
+						source: "Python",
+						entity: className,
+						field:  m[2],
+						line:   lineNum,
+					}
+					continue
+				}
+				fType = extractPyColumnType(argsOnLine)
 			}
 			out = append(out, rawField{
 				source:    "Python",
@@ -969,6 +1203,7 @@ func parsePython(src []byte) []rawField {
 			})
 		}
 	}
+	flushPending("Column")
 	return out
 }
 
@@ -1008,6 +1243,8 @@ func finalizeReport(rep *Report) {
 
 	entityMap := make(map[string]*EntitySummary)
 	entityOrder := make([]string, 0)
+	ripdReasons := make(map[string][]string)
+	ripdReasonSeen := make(map[string]map[string]bool)
 
 	for _, f := range rep.Fields {
 		rep.Summary.FieldsCount++
@@ -1050,8 +1287,13 @@ func finalizeReport(rep *Report) {
 		}
 		if f.RequiresRIPD {
 			ent.RequiresRIPD = true
-			if ent.RIPDReason == "" {
-				ent.RIPDReason = f.SubCategory + " (" + f.Article + ")"
+			reason := f.SubCategory + " (" + f.Article + ")"
+			if ripdReasonSeen[key] == nil {
+				ripdReasonSeen[key] = make(map[string]bool)
+			}
+			if !ripdReasonSeen[key][reason] {
+				ripdReasonSeen[key][reason] = true
+				ripdReasons[key] = append(ripdReasons[key], reason)
 			}
 		}
 	}
@@ -1059,6 +1301,7 @@ func finalizeReport(rep *Report) {
 	for _, k := range entityOrder {
 		e := *entityMap[k]
 		if e.RequiresRIPD {
+			e.RIPDReason = strings.Join(ripdReasons[k], "; ")
 			rep.Summary.RIPDEntities++
 			rep.Summary.RIPDRecommended = true
 		}

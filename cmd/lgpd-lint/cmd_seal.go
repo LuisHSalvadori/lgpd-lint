@@ -52,7 +52,13 @@ func runSeal(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 2
 	}
 	if count == 0 {
-		fmt.Fprintf(stdout, "Aviso: nenhuma variável elegível encontrada para criptografar em %s.\n", inputPath)
+		fmt.Fprintf(stderr, "Aviso: nenhuma variável elegível encontrada para criptografar em %s.\n", inputPath)
+		if *outFile != "" {
+			if err := atomicWriteFile(*outFile, []byte(sealed), 0o600); err != nil {
+				fmt.Fprintf(stderr, "Erro ao salvar %q: %v\n", *outFile, err)
+				return 2
+			}
+		}
 		return 0
 	}
 
@@ -108,7 +114,13 @@ func runUnseal(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 2
 	}
 	if count == 0 {
-		fmt.Fprintf(stdout, "Aviso: nenhuma variável criptografada encontrada em %s.\n", inputPath)
+		fmt.Fprintf(stderr, "Aviso: nenhuma variável criptografada encontrada em %s.\n", inputPath)
+		if *outFile != "" {
+			if err := atomicWriteFile(*outFile, []byte(unsealed), 0o600); err != nil {
+				fmt.Fprintf(stderr, "Erro ao salvar %q: %v\n", *outFile, err)
+				return 2
+			}
+		}
 		return 0
 	}
 

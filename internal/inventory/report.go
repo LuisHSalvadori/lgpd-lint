@@ -181,6 +181,10 @@ func FormatCSV(w io.Writer, rep Report) error {
 		if tr.InternationalTransfer {
 			transferLabel = "Transferencia Internacional"
 		}
+		ripd := "nao"
+		if RiskRank(tr.Risk) >= RiskRank(RiskHigh) {
+			ripd = "avaliar"
+		}
 		row := []string{
 			safeCSVCell(tr.File),
 			strconv.Itoa(tr.Line),
@@ -191,7 +195,7 @@ func FormatCSV(w io.Writer, rep Report) error {
 			"Operador Externo / Tracker",
 			safeCSVCell(tr.Article),
 			safeCSVCell(string(tr.Risk)),
-			"nao",
+			ripd,
 			safeCSVCell(tr.Action),
 		}
 		if err := cw.Write(row); err != nil {

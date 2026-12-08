@@ -101,7 +101,7 @@ func ScanLineWithTrackers(file string, lineNum int, line string, opts Options, l
 	// 1. Private key headers (LGPD015)
 	for _, m := range FindPrivateKeyHeaders(line) {
 		covered = append(covered, span{m.Start, m.End})
-		addFinding("LGPD015", m, "Bloco de chave privada PEM detectado no repositório.")
+		addFinding("LGPD015", m, "Bloco de chave privada PEM/PGP detectado no repositório.")
 	}
 
 	// 2. Payment gateway tokens (LGPD009)

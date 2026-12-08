@@ -163,9 +163,11 @@ func SealEnv(content, passphrase string, targetKeys map[string]bool) (string, in
 	}
 
 	lines := strings.Split(content, "\n")
+	outLines := make([]string, 0, len(lines))
 	sealedCount := 0
 
-	for i, rawLine := range lines {
+	for i := 0; i < len(lines); i++ {
+		rawLine := lines[i]
 		cr := ""
 		line := rawLine
 		if strings.HasSuffix(line, "\r") {
@@ -175,26 +177,58 @@ func SealEnv(content, passphrase string, targetKeys map[string]bool) (string, in
 
 		trimmed := strings.TrimSpace(line)
 		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			outLines = append(outLines, rawLine)
 			continue
 		}
 
 		eqIdx := strings.IndexByte(line, '=')
 		if eqIdx <= 0 {
+			outLines = append(outLines, rawLine)
 			continue
 		}
 
 		rawKeyPart := line[:eqIdx]
 		exportPrefix, key := parseEnvKey(rawKeyPart)
 		if key == "" {
+			outLines = append(outLines, rawLine)
 			continue
 		}
 
-		valPart, inlineComment := splitEnvValueAndComment(strings.TrimSpace(line[eqIdx+1:]))
-		unquoted := unquoteEnvValue(valPart)
-		if unquoted == "" || IsEncrypted(unquoted) {
-			continue
+		afterEq := strings.TrimSpace(line[eqIdx+1:])
+		endIdx := i
+		endCR := cr
+		if quote, unclosed := hasUnclosedQuote(afterEq); unclosed {
+			var ml strings.Builder
+			ml.WriteString(afterEq)
+			closed := false
+			for j := i + 1; j < len(lines); j++ {
+				nextLine := lines[j]
+				nextCR := ""
+				if strings.HasSuffix(nextLine, "\r") {
+					nextCR = "\r"
+					nextLine = strings.TrimSuffix(nextLine, "\r")
+				}
+				ml.WriteByte('\n')
+				ml.WriteString(nextLine)
+				if closesQuote(nextLine, quote) {
+					endIdx = j
+					endCR = nextCR
+					afterEq = ml.String()
+					closed = true
+					break
+				}
+			}
+			if !closed {
+				outLines = append(outLines, lines[i:]...)
+				break
+			}
 		}
-		if len(targetKeys) > 0 && !targetKeys[key] {
+
+		valPart, inlineComment := splitEnvValueAndComment(afterEq)
+		unquoted := unquoteEnvValue(valPart)
+		if unquoted == "" || IsEncrypted(unquoted) || (len(targetKeys) > 0 && !targetKeys[key]) {
+			outLines = append(outLines, lines[i:endIdx+1]...)
+			i = endIdx
 			continue
 		}
 
@@ -203,11 +237,12 @@ func SealEnv(content, passphrase string, targetKeys map[string]bool) (string, in
 			return "", sealedCount, fmt.Errorf("key %s: %w", key, err)
 		}
 
-		lines[i] = exportPrefix + key + "=" + enc + inlineComment + cr
+		outLines = append(outLines, exportPrefix+key+"="+enc+inlineComment+endCR)
 		sealedCount++
+		i = endIdx
 	}
 
-	out := strings.Join(lines, "\n")
+	out := strings.Join(outLines, "\n")
 	if hasBOM {
 		out = "\uFEFF" + out
 	}
@@ -349,9 +384,46 @@ func unquoteEnvValue(v string) string {
 	return v
 }
 
-// formatEnvValue safely quotes and escapes values containing whitespace, quotes, newlines, or '#'.
+// hasUnclosedQuote reports whether a trimmed .env value starts with '"' or '\”
+// and does not contain its matching unescaped closing quote on the same line.
+func hasUnclosedQuote(s string) (byte, bool) {
+	if len(s) == 0 || (s[0] != '"' && s[0] != '\'') {
+		return 0, false
+	}
+	quote := s[0]
+	for i := 1; i < len(s); i++ {
+		if quote == '"' && s[i] == '\\' {
+			i++
+			continue
+		}
+		if s[i] == quote {
+			return 0, false
+		}
+	}
+	return quote, true
+}
+
+// closesQuote reports whether line contains an unescaped closing quote matching quote.
+func closesQuote(line string, quote byte) bool {
+	for i := 0; i < len(line); i++ {
+		if quote == '"' && line[i] == '\\' {
+			i++
+			continue
+		}
+		if line[i] == quote {
+			return true
+		}
+	}
+	return false
+}
+
+// formatEnvValue safely quotes and escapes values containing whitespace, quotes, newlines, '#', or '$'.
+// Uses single quotes when values contain '$' (and no single quote or newline) to prevent shell $VAR expansion.
 func formatEnvValue(v string) string {
-	if strings.ContainsAny(v, " \t#\"'\r\n\\") {
+	if strings.Contains(v, "$") && !strings.ContainsAny(v, "'\r\n") {
+		return "'" + v + "'"
+	}
+	if strings.ContainsAny(v, " \t#\"'\r\n\\$") {
 		var b strings.Builder
 		b.WriteByte('"')
 		for i := 0; i < len(v); i++ {

@@ -106,14 +106,17 @@ func (m *IgnoreMatcher) HasNegation() bool {
 
 // Match returns true if relPath (slash-separated, relative to root) should be ignored.
 func (m *IgnoreMatcher) Match(relPath string, isDir bool) bool {
+	return m.eval(relPath, isDir, false)
+}
+
+func (m *IgnoreMatcher) eval(relPath string, isDir bool, ignored bool) bool {
 	if m == nil || len(m.rules) == 0 {
-		return false
+		return ignored
 	}
 	relPath = strings.ReplaceAll(relPath, `\`, "/")
 	relPath = strings.TrimPrefix(relPath, "./")
 	base := path.Base(relPath)
 
-	ignored := false
 	for _, r := range m.rules {
 		if r.dirOnly {
 			if isDir && ((r.anchored && r.re.MatchString(relPath)) || (!r.anchored && (r.re.MatchString(base) || r.re.MatchString(relPath)))) {

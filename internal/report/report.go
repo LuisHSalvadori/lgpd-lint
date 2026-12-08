@@ -46,7 +46,10 @@ func sanitizeTerminal(s string) string {
 	var b strings.Builder
 	b.Grow(len(s))
 	for _, r := range s {
-		if r < 0x20 || (r >= 0x7f && r <= 0x9f) {
+		if r < 0x20 || (r >= 0x7f && r <= 0x9f) ||
+			(r >= 0x202A && r <= 0x202E) ||
+			(r >= 0x2066 && r <= 0x2069) ||
+			r == 0x061C || r == 0x200E || r == 0x200F {
 			continue
 		}
 		b.WriteRune(r)
@@ -211,11 +214,28 @@ func FormatSARIF(w io.Writer, version string, res scanner.Result) error {
 	return enc.Encode(doc)
 }
 
-// encodeSARIFURI converts a file path to a forward-slash, RFC 3986 percent-encoded relative URI.
+// encodeSARIFURI converts a file path to a forward-slash, RFC 3986 percent-encoded URI.
+// Absolute paths (Windows drive C:/... or Unix /...) emit valid file:/// URIs;
+// relative paths emit normalized relative URIs without leading "./".
 func encodeSARIFURI(p string) string {
 	normalized := strings.ReplaceAll(p, `\`, "/")
+	// Windows drive-letter absolute path (e.g. C:/path/to/file)
+	if len(normalized) >= 3 && ((normalized[0] >= 'A' && normalized[0] <= 'Z') || (normalized[0] >= 'a' && normalized[0] <= 'z')) && normalized[1] == ':' && normalized[2] == '/' {
+		drive := normalized[:2]
+		rest := escapeURISegments(normalized[3:])
+		return "file:///" + drive + "/" + rest
+	}
+	// Unix absolute path (e.g. /path/to/file)
+	if strings.HasPrefix(normalized, "/") {
+		trimmed := strings.TrimLeft(normalized, "/")
+		return "file:///" + escapeURISegments(trimmed)
+	}
 	normalized = strings.TrimPrefix(normalized, "./")
-	parts := strings.Split(normalized, "/")
+	return escapeURISegments(normalized)
+}
+
+func escapeURISegments(s string) string {
+	parts := strings.Split(s, "/")
 	for i, seg := range parts {
 		parts[i] = url.PathEscape(seg)
 	}

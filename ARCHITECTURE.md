@@ -9,15 +9,17 @@ This document explains the core architectural, cryptographic, and defensive engi
 ```mermaid
 flowchart LR
     CLI["CLI / GitHub Action / AI Skill"] --> DISCOVERY["Hardened File Discovery<br/>(os.Lstat, .lgpdignore, lockfiles,<br/>NUL-byte sniff, 10 MB cap)"]
+    CLI --> MCP["mcp<br/>(Read-Only JSON-RPC 2.0<br/>Workspace-Confined)"]
+    MCP --> DISCOVERY
     DISCOVERY --> SCAN["scan<br/>(16 Rules + Span Precedence)"]
     DISCOVERY --> INV["inventory<br/>(5 Offline Schema Parsers)"]
     DISCOVERY --> MASK["mask<br/>(Right-to-Left Redaction)"]
     DISCOVERY --> SEAL["seal / unseal<br/>(AES-256-GCM + AAD v2)"]
 
     SCAN --> BASE["SHA-256 Baseline<br/>(Zero-PII Filter)"]
-    BASE --> OUT1["Redacted Outputs<br/>Text / JSON / SARIF 2.1.0"]
-    INV --> OUT2["DPO / ROPA Outputs<br/>Markdown / JSON / Safe CSV"]
-    MASK --> OUT3["Atomic 0o600 Write<br/>(Symlink-Safe)"]
+    BASE --> OUT1["Redacted Outputs (0o644)<br/>Text / JSON / SARIF 2.1.0"]
+    INV --> OUT2["DPO / ROPA Outputs (0o644)<br/>Markdown / JSON / Safe CSV"]
+    MASK --> OUT3["Atomic 0o600 Write<br/>(Secrets / Masked Files)"]
     SEAL --> OUT3
 ```
 
@@ -72,7 +74,8 @@ A common failure mode of regex-only scanners is alert fatigue. `lgpd-lint` combi
 
 ### Mitigated Threats
 - **Symlink Traversal & Blocking DoS:** `os.Lstat` and `d.Type().IsRegular()` refuse symlinks, FIFOs, sockets, and device files; `f.Stat()` re-checks opened descriptors (TOCTOU guard); files are capped at `10 MB` (`2 MB` for `inventory`).
-- **Partial Writes & Permission Weakening:** `atomicWriteFile` refuses symlink targets, creates a temp file in the destination directory, calls `Sync()`, applies `0o600`, and atomically renames into place.
+- **Partial Writes & Permission Hardening:** `atomicWriteFile` refuses symlink targets, creates a temp file in the destination directory, calls `Sync()`, applies `0o600` (with `0o700` parent dirs) for sensitive outputs (`seal`, `unseal`, `mask`) and `0o644` (with `0o755` parent dirs) for redacted reports, baselines, and DPO/ROPA inventories so non-root CI steps can read artifacts produced by Docker actions, and atomically renames into place.
+- **MCP Workspace Confinement:** `internal/mcp` confines `lgpd_scan` (`path`, `baseline`) and `lgpd_inventory` (`path`) to the configured workspace root (`--root`, defaulting to CWD), resolving symlinks and rejecting path-traversal escapes with JSON-RPC errors.
 - **Injection Defenses:** Terminal control/ANSI escape stripping (`sanitizeTerminal`), CSV Formula Injection neutralization (`safeCSVCell` for `=`, `+`, `-`, `@`, leading whitespace/newlines), Markdown pipe/backtick escaping (`escapeMD`), `--` end-of-flags preservation (`reorderFlags`), and Git ref/NUL-delimited path safety (`git diff -z`).
 - **Zero Data Exfiltration:** No `net/http` usage anywhere in the binary; 100% offline execution.
 

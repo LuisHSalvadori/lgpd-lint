@@ -8,9 +8,9 @@ import (
 // Matches standard credit/debit card layouts (ISO/IEC 7812) without greedily
 // consuming trailing space-separated CVVs or expiry dates:
 // - 4-4-4-4 / 4-4-4-3 (space or hyphen separated)
-// - 4-6-5 (Amex)
+// - 4-6-5 (Amex) and 4-6-4 (Diners Club 14-digit)
 // - 13 to 19 contiguous digits
-var cardRegex = regexp.MustCompile(`(?:\d{4}[ -]\d{4}[ -]\d{4}[ -]\d{3,4}|\d{4}[ -]\d{6}[ -]\d{5}|\d{13,19})`)
+var cardRegex = regexp.MustCompile(`(?:\d{4}[ -]\d{4}[ -]\d{4}[ -]\d{3,4}|\d{4}[ -]\d{6}[ -]\d{4,5}|\d{13,19})`)
 
 // IsValidLuhn checks whether a string of digits passes major card IIN/BIN prefix
 // validation (Visa, Mastercard, Maestro, Amex, Diners, Elo, Hipercard, Discover) and Luhn checksum.
@@ -55,47 +55,61 @@ var (
 	}
 )
 
-// hasKnownCardIIN checks major credit/debit card IIN/BIN ranges to avoid EAN-13/ID false positives.
+// hasKnownCardIIN checks major credit/debit card IIN/BIN ranges with per-network
+// length constraints to avoid IMEI (15-digit 35...) and EAN-13 (13-digit 4.../50...) false positives.
 func hasKnownCardIIN(d string) bool {
-	if len(d) < 6 {
+	n := len(d)
+	if n < 14 || n > 19 {
 		return false
 	}
-	// Visa / Visa Electron (4... — standard lengths 13, 16, or 19)
-	if d[0] == '4' && (len(d) == 13 || len(d) == 16 || len(d) == 19) {
+	// Visa / Visa Electron (4... — 16 or 19 digits; excludes 13-digit EAN-13 barcodes)
+	if d[0] == '4' && (n == 16 || n == 19) {
 		return true
 	}
-	// Mastercard (51-55, 2221-2720)
-	if d[0] == '5' && d[1] >= '1' && d[1] <= '5' {
-		return true
+	// Mastercard (51-55, 2221-2720 — strictly 16 digits)
+	if n == 16 {
+		if d[0] == '5' && d[1] >= '1' && d[1] <= '5' {
+			return true
+		}
+		if d[:4] >= "2221" && d[:4] <= "2720" {
+			return true
+		}
+		for _, p := range hiperPrefixes {
+			if strings.HasPrefix(d, p) {
+				return true
+			}
+		}
+		for _, p := range eloPrefixes {
+			if strings.HasPrefix(d, p) {
+				return true
+			}
+		}
 	}
-	if d[:4] >= "2221" && d[:4] <= "2720" {
-		return true
-	}
-	for _, p := range maestroPrefixes {
-		if strings.HasPrefix(d, p) {
+	// Maestro (16-19 digits)
+	if n >= 16 && n <= 19 {
+		for _, p := range maestroPrefixes {
+			if strings.HasPrefix(d, p) {
+				return true
+			}
+		}
+		// JCB (3528-3589 — 16-19 digits; excludes 15-digit IMEIs starting with 35...)
+		if d[:4] >= "3528" && d[:4] <= "3589" {
+			return true
+		}
+		// Discover (6011, 65, 644-649, 622126-622925 — 16-19 digits)
+		if strings.HasPrefix(d, "6011") || strings.HasPrefix(d, "65") || (d[:3] >= "644" && d[:3] <= "649") ||
+			(d[:6] >= "622126" && d[:6] <= "622925") {
 			return true
 		}
 	}
-	// Amex (34, 37) & Diners Club (300-305, 3095, 36, 38-39) & JCB (3528-3589)
-	if strings.HasPrefix(d, "34") || strings.HasPrefix(d, "37") || strings.HasPrefix(d, "36") ||
-		strings.HasPrefix(d, "38") || strings.HasPrefix(d, "39") || strings.HasPrefix(d, "3095") ||
-		(d[:3] >= "300" && d[:3] <= "305") || (d[:4] >= "3528" && d[:4] <= "3589") {
+	// Amex (34, 37 — strictly 15 digits)
+	if n == 15 && (strings.HasPrefix(d, "34") || strings.HasPrefix(d, "37")) {
 		return true
 	}
-	// Discover (6011, 65, 644-649, 622126-622925)
-	if strings.HasPrefix(d, "6011") || strings.HasPrefix(d, "65") || (d[:3] >= "644" && d[:3] <= "649") ||
-		(d[:6] >= "622126" && d[:6] <= "622925") {
+	// Diners Club (300-305, 3095, 36, 38-39 — 14, 16, or 19 digits)
+	if (n == 14 || n == 16 || n == 19) && (strings.HasPrefix(d, "36") || strings.HasPrefix(d, "38") ||
+		strings.HasPrefix(d, "39") || strings.HasPrefix(d, "3095") || (d[:3] >= "300" && d[:3] <= "305")) {
 		return true
-	}
-	for _, p := range hiperPrefixes {
-		if strings.HasPrefix(d, p) {
-			return true
-		}
-	}
-	for _, p := range eloPrefixes {
-		if strings.HasPrefix(d, p) {
-			return true
-		}
 	}
 	return false
 }

@@ -10,7 +10,11 @@ permissions:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
 
@@ -19,16 +23,32 @@ jobs:
           go-version-file: go.mod
 
       - name: Check formatting (gofmt)
+        if: runner.os == 'Linux'
         run: test -z "$(gofmt -l .)"
 
       - name: Vet
         run: go vet ./...
 
-      - name: Test
+      - name: Test (Linux with race detector)
+        if: runner.os == 'Linux'
         run: go test -v -race -cover ./...
 
-      - name: Build
+      - name: Test (Windows)
+        if: runner.os == 'Windows'
+        run: go test -v -count=1 ./...
+
+      - name: Build (Linux)
+        if: runner.os == 'Linux'
         run: go build -v -o lgpd-lint ./cmd/lgpd-lint
 
-      - name: Self-scan (dogfooding)
+      - name: Build (Windows)
+        if: runner.os == 'Windows'
+        run: go build -v -o lgpd-lint.exe ./cmd/lgpd-lint
+
+      - name: Self-scan (dogfooding, Linux)
+        if: runner.os == 'Linux'
         run: ./lgpd-lint scan . --fail-on low
+
+      - name: Self-scan (dogfooding, Windows)
+        if: runner.os == 'Windows'
+        run: .\lgpd-lint.exe scan . --fail-on low

@@ -53,3 +53,32 @@ func TestFormats(t *testing.T) {
 		t.Errorf("unexpected SARIF output:\n%s", sarifBuf.String())
 	}
 }
+
+func TestEncodeSARIFURIAbsoluteAndRelative(t *testing.T) {
+	cases := []struct {
+		in   string
+		want string
+	}{
+		{`./src/my file.go`, `src/my%20file.go`},
+		{`dir\sub\file.csv`, `dir/sub/file.csv`},
+		{`C:\Users\dev\my file.go`, `file:///C:/Users/dev/my%20file.go`},
+		{`C:/proj/src/app.go`, `file:///C:/proj/src/app.go`},
+		{`/var/app/my file.go`, `file:///var/app/my%20file.go`},
+	}
+	for _, tc := range cases {
+		if got := encodeSARIFURI(tc.in); got != tc.want {
+			t.Errorf("encodeSARIFURI(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
+func TestSanitizeTerminalStripsBidiControls(t *testing.T) {
+	dirty := "safe\x1b[31m\u202Eevil\u202C\u2066iso\u2069\u061C\u200E\u200F.txt"
+	got := sanitizeTerminal(dirty)
+	if strings.ContainsAny(got, "\x1b\u202A\u202B\u202C\u202D\u202E\u2066\u2067\u2068\u2069\u061C\u200E\u200F") {
+		t.Fatalf("sanitizeTerminal left control/bidi chars: %q", got)
+	}
+	if !strings.Contains(got, "safe") || !strings.Contains(got, "evil") {
+		t.Fatalf("sanitizeTerminal stripped visible text: %q", got)
+	}
+}

@@ -12,6 +12,8 @@ func runMCP(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("mcp", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 
+	rootDir := fs.String("root", "", "Diretório raiz permitido para leitura nas ferramentas MCP (padrão: diretório atual)")
+
 	if rc := parseFlagSet(fs, args); rc >= 0 {
 		return rc
 	}
@@ -20,7 +22,10 @@ func runMCP(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 2
 	}
 
-	srv := &mcp.Server{Version: version}
+	srv := &mcp.Server{
+		Version: version,
+		RootDir: *rootDir,
+	}
 	if err := srv.Serve(stdin, stdout); err != nil {
 		fmt.Fprintf(stderr, "Erro no servidor MCP: %v\n", err)
 		return 2

@@ -101,9 +101,90 @@ type Result struct {
 	Findings     []detector.Finding `json:"findings"`
 }
 
+type ignoreLayer struct {
+	dir     string
+	matcher *IgnoreMatcher
+}
+
+type ignoreChain struct {
+	layers []ignoreLayer
+}
+
+func (c *ignoreChain) HasNegation() bool {
+	if c == nil {
+		return false
+	}
+	for _, l := range c.layers {
+		if l.matcher.HasNegation() {
+			return true
+		}
+	}
+	return false
+}
+
+func (c *ignoreChain) Match(absPath string, isDir bool) bool {
+	if c == nil || len(c.layers) == 0 {
+		return false
+	}
+	ignored := false
+	for _, l := range c.layers {
+		rel, err := filepath.Rel(l.dir, absPath)
+		if err != nil {
+			continue
+		}
+		slashRel := filepath.ToSlash(rel)
+		if slashRel == "." || slashRel == ".." || strings.HasPrefix(slashRel, "../") {
+			continue
+		}
+		ignored = l.matcher.eval(slashRel, isDir, ignored)
+	}
+	return ignored
+}
+
+// loadIgnoreChain walks upward from startDir to the Git repository root (directory containing .git)
+// and loads any ancestral .lgpdignore files in outermost-to-innermost order.
+// If startDir is not inside a Git repository, only startDir's own .lgpdignore is loaded.
+func loadIgnoreChain(startDir string) *ignoreChain {
+	absStart, err := filepath.Abs(startDir)
+	if err != nil {
+		return &ignoreChain{}
+	}
+	absStart = filepath.Clean(absStart)
+
+	var dirs []string
+	foundGit := false
+	cur := absStart
+	for {
+		dirs = append(dirs, cur)
+		if _, err := os.Lstat(filepath.Join(cur, ".git")); err == nil {
+			foundGit = true
+			break
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			break
+		}
+		cur = parent
+	}
+	if !foundGit {
+		dirs = dirs[:1]
+	}
+
+	// Reverse so outermost ancestor (.git root) is evaluated first and startDir last.
+	chain := &ignoreChain{}
+	for i := len(dirs) - 1; i >= 0; i-- {
+		m := LoadIgnoreFile(filepath.Join(dirs[i], ".lgpdignore"))
+		if len(m.rules) > 0 {
+			chain.layers = append(chain.layers, ignoreLayer{dir: dirs[i], matcher: m})
+		}
+	}
+	return chain
+}
+
 // ScanPath scans a single regular file or recursively scans a directory.
 // Symlinks, FIFOs, sockets, and device files are skipped to prevent root-escape and blocking DoS.
-// If a .lgpdignore file exists in the root directory, its rules (including ** and !negation) are respected.
+// If a .lgpdignore file exists in the root directory (or an ancestor up to the Git repo root),
+// its rules (including ** and !negation) are respected.
 func ScanPath(root string, opts detector.Options) (Result, error) {
 	res := Result{
 		Findings: []detector.Finding{},
@@ -123,17 +204,24 @@ func ScanPath(root string, opts detector.Options) (Result, error) {
 			return res, nil
 		}
 		display := normalizeDisplayPath(root)
-		// When invoked with explicit file paths inside the current workspace (e.g. pre-commit),
+		absRoot, absErr := filepath.Abs(root)
+		// When invoked with explicit file paths inside a git repo or current workspace (e.g. pre-commit),
 		// respect .lgpdignore, default ignored dirs/lockfiles/minified bundles, and binary extensions.
-		matcher := &IgnoreMatcher{}
+		var chain *ignoreChain
 		relForIgnore := display
-		if cwd, cwdErr := os.Getwd(); cwdErr == nil {
-			if absRoot, absErr := filepath.Abs(root); absErr == nil {
+		if absErr == nil {
+			chain = loadIgnoreChain(filepath.Dir(absRoot))
+			if cwd, cwdErr := os.Getwd(); cwdErr == nil {
 				if rel, relErr := filepath.Rel(cwd, absRoot); relErr == nil {
 					slashRel := filepath.ToSlash(rel)
 					if slashRel != ".." && !strings.HasPrefix(slashRel, "../") {
-						matcher = LoadIgnoreFile(filepath.Join(cwd, ".lgpdignore"))
 						relForIgnore = slashRel
+						if len(chain.layers) == 0 {
+							m := LoadIgnoreFile(filepath.Join(cwd, ".lgpdignore"))
+							if len(m.rules) > 0 {
+								chain.layers = append(chain.layers, ignoreLayer{dir: filepath.Clean(cwd), matcher: m})
+							}
+						}
 					}
 				}
 			}
@@ -141,12 +229,18 @@ func ScanPath(root string, opts detector.Options) (Result, error) {
 		if hasIgnoredDirSegment(relForIgnore) {
 			return res, nil
 		}
-		scanCandidateFile(root, display, relForIgnore, info, matcher, opts, &res)
+		if err := scanCandidateFile(root, absRoot, display, info, chain, opts, &res); err != nil {
+			return res, err
+		}
 		return res, nil
 	}
 
-	matcher := LoadIgnoreFile(filepath.Join(root, ".lgpdignore"))
-	canSkipIgnoredDirs := !matcher.HasNegation()
+	absRoot, err := filepath.Abs(root)
+	if err != nil {
+		return res, err
+	}
+	chain := loadIgnoreChain(absRoot)
+	canSkipIgnoredDirs := !chain.HasNegation()
 	cleanRoot := filepath.Clean(root)
 	preservePrefix := cleanRoot != "." && !filepath.IsAbs(cleanRoot)
 
@@ -160,13 +254,14 @@ func ScanPath(root string, opts detector.Options) (Result, error) {
 			rel = p
 		}
 		rel = filepath.ToSlash(rel)
+		absP := filepath.Join(absRoot, filepath.FromSlash(rel))
 
 		if d.IsDir() {
 			if p != root {
 				if DefaultIgnoredDirs[d.Name()] {
 					return filepath.SkipDir
 				}
-				if canSkipIgnoredDirs && matcher.Match(rel, true) {
+				if canSkipIgnoredDirs && chain.Match(absP, true) {
 					return filepath.SkipDir
 				}
 			}
@@ -186,14 +281,13 @@ func ScanPath(root string, opts detector.Options) (Result, error) {
 		if preservePrefix {
 			display = filepath.ToSlash(filepath.Join(cleanRoot, filepath.FromSlash(rel)))
 		}
-		scanCandidateFile(p, display, rel, fi, matcher, opts, &res)
-		return nil
+		return scanCandidateFile(p, absP, display, fi, chain, opts, &res)
 	})
 
 	return res, err
 }
 
-// ScanFiles scans a specific list of relative paths under root (used by --staged and --diff),
+// ScanFiles scans a specific list of relative paths under root (used by --diff),
 // applying the same ignore rules, lockfile filters, symlink checks, and cert detection as ScanPath.
 func ScanFiles(root string, relPaths []string, opts detector.Options) (Result, error) {
 	res := Result{
@@ -208,7 +302,11 @@ func ScanFiles(root string, relPaths []string, opts detector.Options) (Result, e
 		return res, errors.New("recusado: caminhos simbólicos (symlinks) não são seguidos por segurança")
 	}
 
-	matcher := LoadIgnoreFile(filepath.Join(root, ".lgpdignore"))
+	absRoot, err := filepath.Abs(root)
+	if err != nil {
+		return res, err
+	}
+	chain := loadIgnoreChain(absRoot)
 
 	// Deduplicate and sort for deterministic output
 	seen := make(map[string]bool, len(relPaths))
@@ -229,12 +327,15 @@ func ScanFiles(root string, relPaths []string, opts detector.Options) (Result, e
 		if hasIgnoredDirSegment(rel) || hasSymlinkSegment(root, rel) {
 			continue
 		}
-		absPath := filepath.Join(root, filepath.FromSlash(rel))
-		fi, err := os.Lstat(absPath)
+		absPath := filepath.Join(absRoot, filepath.FromSlash(rel))
+		diskPath := filepath.Join(root, filepath.FromSlash(rel))
+		fi, err := os.Lstat(diskPath)
 		if err != nil || fi.IsDir() || !fi.Mode().IsRegular() {
 			continue
 		}
-		scanCandidateFile(absPath, rel, rel, fi, matcher, opts, &res)
+		if err := scanCandidateFile(diskPath, absPath, rel, fi, chain, opts, &res); err != nil {
+			return res, err
+		}
 	}
 
 	return res, nil
@@ -263,15 +364,15 @@ func hasIgnoredDirSegment(rel string) bool {
 	return false
 }
 
-func scanCandidateFile(absPath, display, rel string, fi fs.FileInfo, matcher *IgnoreMatcher, opts detector.Options, res *Result) {
-	if matcher.Match(rel, false) {
-		return
+func scanCandidateFile(diskPath, absPath, display string, fi fs.FileInfo, chain *ignoreChain, opts detector.Options, res *Result) error {
+	if chain.Match(absPath, false) {
+		return nil
 	}
 
 	name := fi.Name()
 	lowerName := strings.ToLower(name)
 	if DefaultIgnoredFiles[lowerName] || strings.HasSuffix(lowerName, ".min.js") || strings.HasSuffix(lowerName, ".min.css") {
-		return
+		return nil
 	}
 
 	ext := strings.ToLower(filepath.Ext(name))
@@ -280,24 +381,28 @@ func scanCandidateFile(absPath, display, rel string, fi fs.FileInfo, matcher *Ig
 		if f, ok := certFileFinding(display, ext, opts); ok {
 			res.Findings = append(res.Findings, f)
 		}
-		return
+		return nil
 	}
 
 	if DefaultIgnoredExts[ext] {
-		return
+		return nil
 	}
 
 	if fi.Size() == 0 || fi.Size() > maxFileSizeBytes {
-		return
+		return nil
 	}
 
-	findings, scanned, _ := scanFile(absPath, display, opts)
+	findings, scanned, err := scanFile(diskPath, display, opts)
+	if err != nil {
+		return err
+	}
 	if scanned {
 		res.FilesScanned++
 	}
 	if len(findings) > 0 {
 		res.Findings = append(res.Findings, findings...)
 	}
+	return nil
 }
 
 func certFileFinding(displayPath, ext string, opts detector.Options) (detector.Finding, bool) {
@@ -338,51 +443,71 @@ func scanFile(absPath, displayPath string, opts detector.Options) ([]detector.Fi
 	defer f.Close()
 
 	fi, err := f.Stat()
-	if err != nil || !fi.Mode().IsRegular() || fi.Size() == 0 || fi.Size() > maxFileSizeBytes {
+	if err != nil {
+		return nil, false, err
+	}
+	if !fi.Mode().IsRegular() || fi.Size() == 0 || fi.Size() > maxFileSizeBytes {
 		return nil, false, nil
 	}
 
 	ext := strings.ToLower(filepath.Ext(absPath))
-	webBundleExt := isMinifiableWebExt(ext)
+	return scanReader(io.LimitReader(f, maxFileSizeBytes), displayPath, ext, opts)
+}
 
+func scanReader(r io.Reader, displayPath, ext string, opts detector.Options) ([]detector.Finding, bool, error) {
 	header := make([]byte, 512)
-	n, err := f.Read(header)
-	if err != nil && err != io.EOF {
+	n, err := io.ReadFull(r, header)
+	if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
 		return nil, false, err
+	}
+	if n == 0 {
+		return nil, false, nil
 	}
 	if bytes.IndexByte(header[:n], 0) != -1 {
 		return nil, false, nil
 	}
 
-	if _, err := f.Seek(0, io.SeekStart); err != nil {
-		return nil, false, err
-	}
+	webBundleExt := isMinifiableWebExt(ext)
+	mr := io.MultiReader(bytes.NewReader(header[:n]), r)
+	br := bufio.NewReaderSize(mr, 64*1024)
 
 	var findings []detector.Finding
 	var logTracker detector.LogTracker
 	var sinkTracker detector.SinkTracker
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 64*1024), 2*1024*1024)
 
 	lineNum := 0
-	for sc.Scan() {
+	for {
+		rawLine, readErr := br.ReadBytes('\n')
+		if readErr != nil && readErr != io.EOF {
+			return findings, true, readErr
+		}
+		if len(rawLine) == 0 && readErr == io.EOF {
+			break
+		}
+		rawLine = bytes.TrimSuffix(rawLine, []byte{'\n'})
+		rawLine = bytes.TrimSuffix(rawLine, []byte{'\r'})
+
 		lineNum++
-		text := sc.Text()
+		text := string(rawLine)
 		if webBundleExt && len(text) > minifiedLineMaxBytes {
 			// Advance multi-line trackers so skipping a minified line cannot desync paren depth
 			logTracker.AdvanceOnly(text)
 			sinkTracker.AdvanceOnly(text)
-			continue
-		}
-		lineFindings := detector.ScanLineWithTrackers(displayPath, lineNum, text, opts, &logTracker, &sinkTracker)
-		if len(lineFindings) > 0 {
-			ctxHash := hashContext(text)
-			for i := range lineFindings {
-				lineFindings[i].ContextHash = ctxHash
+		} else {
+			lineFindings := detector.ScanLineWithTrackers(displayPath, lineNum, text, opts, &logTracker, &sinkTracker)
+			if len(lineFindings) > 0 {
+				ctxHash := hashContext(text)
+				for i := range lineFindings {
+					lineFindings[i].ContextHash = ctxHash
+				}
+				findings = append(findings, lineFindings...)
 			}
-			findings = append(findings, lineFindings...)
+		}
+
+		if readErr == io.EOF {
+			break
 		}
 	}
 
-	return findings, true, sc.Err()
+	return findings, true, nil
 }
