@@ -236,7 +236,7 @@ func FindBRPhones(line string) []RawMatch {
 			digits = digits[2:]
 		}
 		if len(digits) == 10 || len(digits) == 11 {
-			if digits[0] != '0' && digits[1] != '0' {
+			if digits[0] != '0' && digits[1] != '0' && !isPlaceholderPhone(line, start, digits) {
 				matches = append(matches, RawMatch{
 					Start: start,
 					End:   end,
@@ -246,6 +246,24 @@ func FindBRPhones(line string) []RawMatch {
 		}
 	}
 	return matches
+}
+
+// isPlaceholderPhone filters dummy example numbers such as "(48) 99999-8888" or "(11) 3333-3333"
+// (subscriber part with <= 2 distinct digits) and values inside HTML/JSX placeholder attributes.
+func isPlaceholderPhone(line string, start int, digits string) bool {
+	subscriber := digits[2:]
+	seen := make(map[byte]bool, 4)
+	for i := 0; i < len(subscriber); i++ {
+		seen[subscriber[i]] = true
+	}
+	if len(seen) <= 2 {
+		return true
+	}
+	from := start - 40
+	if from < 0 {
+		from = 0
+	}
+	return strings.Contains(strings.ToLower(line[from:start]), "placeholder")
 }
 
 func isASCIIAlnum(b byte) bool {

@@ -11,10 +11,11 @@
 ## Best Used For (Trigger Intents)
 - Scanning source code, logs, CSV, JSON, SQL dumps, and binary certificates for Brazilian personal data (LGPD Law No. 13.709/2018, IN RFB No. 2.229/2024, ANPD Resolutions No. 15/2024 & 19/2024).
 - Detecting 16 built-in rules (`LGPD001`–`LGPD016`): CPF, numeric & 2026 alphanumeric CNPJ, credit/debit cards (IIN + Luhn), personal emails, BR phones, single/multi-line sensitive logs, CNH, Pix EMV/EVP, 18+ payment gateway tokens, CNS/Cartão SUS (sensitive health Art. 5º II), PIS/PASEP/NIS, Título de Eleitor, BR IBAN & bank accounts, WhatsApp/Meta/messaging tokens, PEM/PGP private keys & ICP-Brasil A1 `.pfx`/`.p12` certs, and PII sent to external AI/LLM SDKs or Sentry/Datadog.
-- Generating offline DPO / ROPA (Art. 37) and RIPD triage (Art. 38) personal-data inventories from SQL DDL, Prisma, Go structs (AST), TypeScript, and Python models (`lgpd-lint inventory`).
-- Masking / anonymizing Brazilian PII in CSV, JSON, SQL, and log files before sharing with AI tools or staging (`lgpd-lint mask`).
+- Generating offline DPO / ROPA (Art. 37), RIPD triage (Art. 38), and Frontend External Trackers / International Transfer (Art. 33) inventories from SQL DDL, Prisma, Go structs (AST), TypeScript, Python models, and 22 web analytics/ad/replay/CRM trackers (`lgpd-lint inventory`).
+- Masking / anonymizing Brazilian PII, API tokens, and PEM private keys in CSV, JSON, SQL, and log files before sharing with AI tools or staging (`lgpd-lint mask`).
 - Encrypting specific `.env` variable values with AES-256-GCM + key-bound AAD (`v2`) + PBKDF2-HMAC-SHA256 (600k iterations) while keeping key names readable in Git (`lgpd-lint seal` / `unseal`).
-- Zero-friction CI/CD adoption with `--staged`, `--diff <ref>`, zero-PII SHA-256 baselines (`--baseline` / `--write-baseline`), and SARIF 2.1.0 upload to GitHub Code Scanning.
+- Native pure-Go **MCP Server** (`lgpd-lint mcp`) over stdio JSON-RPC 2.0 exposing `lgpd_scan`, `lgpd_inventory`, `lgpd_mask_text`, and `lgpd_rules` for Antigravity, Claude Code, Cursor, Gemini CLI, and Codex.
+- Zero-friction CI/CD & Git adoption with pre-built binaries (Windows `.exe`, Linux, macOS + `checksums.txt`), `.pre-commit-hooks.yaml`, `--staged`, `--diff <ref>`, zero-PII SHA-256 baselines (`--baseline` / `--write-baseline`), and SARIF 2.1.0 upload to GitHub Code Scanning.
 
 ## Architecture, Anti-FP & Cryptography Guarantees
 - **Zero dependencies & 100% offline:** Pure Go stdlib, static `FROM scratch` container, refuses symlinks/FIFOs, 10 MB cap, atomic `0o600` writes, auto-skips lockfiles and minified bundles.
@@ -23,7 +24,9 @@
 
 ## Quick Commands & Exit Codes
 - Exit codes: `0` (clean / ok), `1` (findings >= `--fail-on`), `2` (usage / validation / I/O error).
-- Install: `go install github.com/LuisHSalvadori/lgpd-lint/cmd/lgpd-lint@latest`
+- Install: Download pre-built binaries (`.exe`/`.tar.gz` + `checksums.txt`) from GitHub Releases or `go install github.com/LuisHSalvadori/lgpd-lint/cmd/lgpd-lint@latest`
+- MCP Server (stdio JSON-RPC 2.0): `lgpd-lint mcp`
+- Pre-commit hook: `.pre-commit-hooks.yaml` (`id: lgpd-lint`)
 - Scan repo / staged / diff: `lgpd-lint scan .` | `lgpd-lint scan . --staged` | `lgpd-lint scan . --diff origin/main --baseline .lgpd-baseline.json`
 - Scan SARIF: `lgpd-lint scan . --format sarif --out lgpd.sarif --fail-on high`
 - DPO/ROPA inventory: `lgpd-lint inventory . --format markdown --out ROPA.md` (also `json`, `csv`)

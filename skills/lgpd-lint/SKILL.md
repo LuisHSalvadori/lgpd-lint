@@ -9,9 +9,13 @@ Use the `lgpd-lint` CLI to detect and mitigate Brazilian personal data (PII), pa
 
 ## Quick Install (if `lgpd-lint` is not in PATH)
 
+- **Pre-built binaries (no Go required):** Download Windows (`.exe`), Linux, or macOS archives + `checksums.txt` from https://github.com/LuisHSalvadori/lgpd-lint/releases/latest
+- **Via Go:**
 ```bash
 go install github.com/LuisHSalvadori/lgpd-lint/cmd/lgpd-lint@latest
 ```
+- **Native MCP Server:** Run `lgpd-lint mcp` (stdio JSON-RPC 2.0 exposing `lgpd_scan`, `lgpd_inventory`, `lgpd_mask_text`, `lgpd_rules`).
+- **Pre-commit:** Add `repo: https://github.com/LuisHSalvadori/lgpd-lint` (`id: lgpd-lint`) to `.pre-commit-config.yaml`.
 
 ## Exit Codes (Important for Automation)
 - `0`: Clean scan or command succeeded.
@@ -36,8 +40,8 @@ lgpd-lint scan . --write-baseline .lgpd-baseline.json
 - Disable specific heuristics if needed: `--no-logs`, `--no-sinks`, `--min-severity medium`
 - Suppress intentional false positives: add `lgpd-lint:ignore` on a line, or configure `.lgpdignore` (UTF-8, `**`, `dir/`, `/root`, `!negation`).
 
-### 2. Generate a DPO / ROPA (Art. 37) & RIPD (Art. 38) Personal-Data Inventory
-Parses SQL DDL, Prisma, Go structs (AST), TypeScript, and Python models offline:
+### 2. Generate a DPO / ROPA (Art. 37), RIPD (Art. 38) & External Trackers (Art. 33) Inventory
+Parses SQL DDL, Prisma, Go structs (AST), TypeScript, Python models, and 22 frontend analytics/ads/replay/CRM trackers offline:
 ```bash
 lgpd-lint inventory . --format markdown --out ROPA.md
 lgpd-lint inventory . --format json --min-risk medio --out ropa.json

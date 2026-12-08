@@ -36,7 +36,7 @@ var sensitiveSinkTerms = []string{
 }
 
 // Benign LLM / pagination / CSRF / cancellation token identifiers (matches both snake_case and post-camelCase spaced forms).
-var benignTokenCompounds = regexp.MustCompile(`(?i)(?:^|[^a-z])(?:max|min|eos|bos|pad|stop|unk|cls|sep|mask|input|output|prompt|completion|total|cached|page|next|prev|cursor|csrf|xsrf|cancellation)[_ ]tokens?(?:$|[^a-z])|(?:^|[^a-z])token[_ ](?:count|limit|usage|type|budget|ids?)(?:$|[^a-z])`)
+var benignTokenCompounds = regexp.MustCompile(`(?i)(?:^|[^a-z])(?:max|min|eos|bos|pad|stop|unk|cls|sep|mask|input|output|prompt|completion|total|cached|page|next|prev|cursor|csrf|xsrf|cancellation)[_ ]tokens?(?:$|[^a-z])|(?:^|[^a-z])token[_ ](?:count|limit|usage|type|budget|ids?|expires?|expiry|expiration|ttl|validity|valid|until|lifetime|age|status|length|len)(?:$|[^a-z])`)
 
 var (
 	staticQuotedRegex   = regexp.MustCompile(`"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|` + "`[^`]*`")
@@ -185,25 +185,65 @@ func stripStaticStrings(s string) string {
 		}
 
 		keep := false
-		// Keep if interpolated template (${...}, %s/%v/%d, or Python f-string f"...")
-		if strings.Contains(lit, "${") || strings.Contains(lit, "%s") || strings.Contains(lit, "%v") || strings.Contains(lit, "%d") {
-			keep = true
-		} else if loc[0] > 0 && (s[loc[0]-1] == 'f' || s[loc[0]-1] == 'F') && strings.Contains(lit, "{") {
-			keep = true
+		replacement := " "
+		isFString := loc[0] > 0 && (s[loc[0]-1] == 'f' || s[loc[0]-1] == 'F') && strings.Contains(lit, "{")
+		if strings.Contains(lit, "${") {
+			// JS/TS template literal: inspect only the interpolated ${...} expressions,
+			// never the static prose ("Senha incorreta para ${ip}" -> "ip").
+			replacement = " " + extractInterpolations(lit, "${") + " "
+		} else if isFString {
+			// Python f-string: inspect only {...} expressions.
+			replacement = " " + extractInterpolations(lit, "{") + " "
 		} else if strings.HasPrefix(rest, ":") && prevCh != '?' {
 			// Keep quoted dictionary/JSON keys like "cpf": val, but NOT ternary expressions (? "Senha": ...)
 			keep = true
 		}
+		// printf-style literals ("cpf=%s") are dropped: the actual values are passed as separate arguments.
 
 		if keep {
 			b.WriteString(lit)
 		} else {
-			b.WriteByte(' ')
+			b.WriteString(replacement)
 		}
 		last = loc[1]
 	}
 	b.WriteString(s[last:])
 	return b.String()
+}
+
+// extractInterpolations returns the space-joined expressions inside ${...} (JS) or {...} (Python f-strings).
+func extractInterpolations(lit, open string) string {
+	var out []string
+	i := 0
+	for {
+		idx := strings.Index(lit[i:], open)
+		if idx < 0 {
+			break
+		}
+		start := i + idx + len(open)
+		depth := 1
+		j := start
+		for j < len(lit) && depth > 0 {
+			switch lit[j] {
+			case '{':
+				depth++
+			case '}':
+				depth--
+			}
+			if depth > 0 {
+				j++
+			}
+		}
+		if j > len(lit) {
+			j = len(lit)
+		}
+		out = append(out, lit[start:j])
+		if j >= len(lit) {
+			break
+		}
+		i = j + 1
+	}
+	return strings.Join(out, " ")
 }
 
 func splitCamelCaseForSearch(s string) string {

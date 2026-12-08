@@ -98,6 +98,10 @@ func TestFindBRPhones(t *testing.T) {
 	if got := FindBRPhones("+55 21 99887-7665"); len(got) != 1 {
 		t.Fatalf("expected 1 BR phone with +55, got %d", len(got))
 	}
+	// Dummy placeholder phones and placeholder attributes must be ignored
+	if got := FindBRPhones(`placeholder="(48) 99999-8888" e exemplo (11) 3333-3333`); len(got) != 0 {
+		t.Fatalf("expected placeholder phones to be ignored, got %+v", got)
+	}
 }
 
 func TestFindSensitiveLogs(t *testing.T) {
@@ -109,6 +113,18 @@ func TestFindSensitiveLogs(t *testing.T) {
 	}
 	if got := FindSensitiveLogs(`console.log("Servidor iniciado na porta 8080")`); len(got) != 0 {
 		t.Fatalf("expected benign log to be ignored, got %d", len(got))
+	}
+	// Template literal with static prose "Senha incorreta" interpolating only ip must NOT trigger
+	if got := FindSensitiveLogs("console.log(`Senha incorreta para ${ip}`)"); len(got) != 0 {
+		t.Fatalf("expected template literal prose without sensitive var to be ignored, got %+v", got)
+	}
+	// Template literal interpolating actual sensitive var MUST still trigger
+	if got := FindSensitiveLogs("console.log(`Login falhou para ${user.senha}`)"); len(got) != 1 {
+		t.Fatalf("expected template literal interpolating user.senha to trigger, got %d", len(got))
+	}
+	// Logging token expiration metadata (never the token value) must NOT trigger
+	if got := FindSensitiveLogs(`console.log("Renovado:", { token_expires: exp, tokenExpiry: d, tokenTTL: 3600 })`); len(got) != 0 {
+		t.Fatalf("expected token expiration metadata to be ignored, got %+v", got)
 	}
 }
 
