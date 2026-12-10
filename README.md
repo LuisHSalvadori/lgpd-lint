@@ -67,7 +67,7 @@ lgpd-lint scan . --format sarif --out lgpd.sarif --fail-on high
 ---
 
 ### 2. `inventory` — DPO / ROPA (Art. 37), RIPD Triage (Art. 38) & External Trackers (Art. 33)
-Parses **SQL DDL (`CREATE TABLE`)**, **Prisma**, **Go structs (AST)**, **TypeScript interfaces/classes**, **Python models (Django/SQLAlchemy/Pydantic)**, and **frontend/web external trackers** (GA4/gtag, GTM, AdSense, Meta/TikTok/LinkedIn pixels, Hotjar, Clarity, Mixpanel, Amplitude, PostHog, Segment, Sentry, Datadog RUM, Cloudflare Web Analytics, Plausible/Umami/Vercel, Intercom/HubSpot/RD Station/Crisp) 100% offline to build a ready-to-use personal data & international transfer inventory for DPOs and compliance teams:
+Parses **SQL DDL (`CREATE TABLE` / `ALTER TABLE`)**, **Prisma**, **Go structs (AST)**, **TypeScript interfaces/classes**, **Python models (Django/SQLAlchemy/Pydantic)**, **Java/Kotlin (JPA/Hibernate/records)**, **C# (EF Core/records)**, **PHP (Laravel Eloquent/migrations/Doctrine)**, **COBOL Copybooks (`.cpy`/`.cbl`/`.cob`)**, and **frontend/web external trackers** (including `.html`, `.js/.ts/.jsx/.tsx`, `.vue`, `.svelte`, `.astro`, `.php`/`.blade.php`, `.cshtml`, `.erb` — GA4/gtag, GTM, AdSense, Meta/TikTok/LinkedIn pixels, Hotjar, Clarity, Mixpanel, Amplitude, PostHog, Segment, Sentry, Datadog RUM, Cloudflare Web Analytics, Plausible/Umami/Vercel, Intercom/HubSpot/RD Station/Crisp) 100% offline to build a ready-to-use personal data & international transfer inventory for DPOs and compliance teams:
 
 ```bash
 # Generate a Markdown ROPA & RIPD triage report
@@ -140,7 +140,7 @@ Add to `.pre-commit-config.yaml`:
 ```yaml
 repos:
   - repo: https://github.com/LuisHSalvadori/lgpd-lint
-    rev: v1.4.1
+    rev: v1.5.0
     hooks:
       - id: lgpd-lint
 ```

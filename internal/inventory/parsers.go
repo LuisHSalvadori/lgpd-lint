@@ -80,6 +80,16 @@ func Scan(root string, opts Options) (Report, error) {
 				parsed = parseTypeScript(raw)
 			case ".py":
 				parsed = parsePython(raw)
+			case ".java":
+				parsed = parseJava(raw)
+			case ".kt":
+				parsed = parseKotlin(raw)
+			case ".cs":
+				parsed = parseCSharp(raw)
+			case ".php":
+				parsed = parsePHP(raw)
+			case ".cpy", ".cbl", ".cob":
+				parsed = parseCOBOL(displayPath, raw)
 			}
 
 			for _, pf := range parsed {
@@ -182,11 +192,12 @@ type rawField struct {
 }
 
 func isModelExt(ext, path string) bool {
-	if strings.HasSuffix(strings.ToLower(path), ".d.ts") {
+	lowerPath := strings.ToLower(path)
+	if strings.HasSuffix(lowerPath, ".d.ts") || strings.HasSuffix(lowerPath, ".blade.php") {
 		return false
 	}
 	switch ext {
-	case ".go", ".sql", ".prisma", ".ts", ".tsx", ".py":
+	case ".go", ".sql", ".prisma", ".ts", ".tsx", ".py", ".java", ".kt", ".cs", ".php", ".cpy", ".cbl", ".cob":
 		return true
 	default:
 		return false
@@ -198,7 +209,7 @@ func isTrackerExt(ext, path string) bool {
 		return false
 	}
 	switch ext {
-	case ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".html", ".htm", ".vue", ".svelte", ".astro":
+	case ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".html", ".htm", ".vue", ".svelte", ".astro", ".php", ".cshtml", ".erb":
 		return true
 	default:
 		return false
@@ -206,10 +217,17 @@ func isTrackerExt(ext, path string) bool {
 }
 
 func isTestFile(p string) bool {
+	origParts := strings.Split(filepath.ToSlash(p), "/")
+	origBase := origParts[len(origParts)-1]
 	slash := strings.ToLower(filepath.ToSlash(p))
 	parts := strings.Split(slash, "/")
-	for _, seg := range parts[:len(parts)-1] {
-		if seg == "__tests__" || seg == "__mocks__" || seg == "testdata" {
+	for i, seg := range parts[:len(parts)-1] {
+		if seg == "__tests__" || seg == "__mocks__" || seg == "testdata" ||
+			seg == "tests" || seg == "androidtest" || seg == "testfixtures" || seg == "integrationtest" ||
+			strings.HasSuffix(seg, ".tests") || strings.HasSuffix(seg, ".test") {
+			return true
+		}
+		if seg == "test" && i > 0 && parts[i-1] == "src" {
 			return true
 		}
 	}
@@ -228,7 +246,15 @@ func isTestFile(p string) bool {
 		strings.HasSuffix(lower, ".spec.cjs") ||
 		strings.HasSuffix(lower, ".test.cjs") ||
 		strings.HasPrefix(lower, "test_") && strings.HasSuffix(lower, ".py") ||
-		strings.HasSuffix(lower, "_test.py")
+		strings.HasSuffix(lower, "_test.py") ||
+		strings.HasSuffix(origBase, "Test.java") ||
+		strings.HasSuffix(origBase, "Tests.java") ||
+		strings.HasSuffix(origBase, "IT.java") ||
+		strings.HasSuffix(origBase, "Test.kt") ||
+		strings.HasSuffix(origBase, "Tests.kt") ||
+		strings.HasSuffix(origBase, "Test.cs") ||
+		strings.HasSuffix(origBase, "Tests.cs") ||
+		strings.HasSuffix(origBase, "Test.php")
 }
 
 func readTextFile(absPath string) ([]byte, bool) {

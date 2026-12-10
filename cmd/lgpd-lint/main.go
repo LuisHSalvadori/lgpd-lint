@@ -11,7 +11,7 @@ import (
 	"github.com/LuisHSalvadori/lgpd-lint/internal/detector"
 )
 
-var version = "1.4.3"
+var version = "1.5.0"
 
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))

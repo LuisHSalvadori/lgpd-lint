@@ -41,7 +41,7 @@ lgpd-lint scan . --write-baseline .lgpd-baseline.json
 - Suppress intentional false positives: add `lgpd-lint:ignore` on a line, or configure `.lgpdignore` (UTF-8, `**`, `dir/`, `/root`, `!negation`).
 
 ### 2. Generate a DPO / ROPA (Art. 37), RIPD (Art. 38) & External Trackers (Art. 33) Inventory
-Parses SQL DDL, Prisma, Go structs (AST), TypeScript, Python models, and 22 frontend analytics/ads/replay/CRM trackers offline:
+Parses SQL DDL, Prisma, Go structs (AST), TypeScript, Python, Java/Kotlin (JPA/Hibernate), C# (EF Core), PHP (Laravel/Doctrine), COBOL Copybooks (`.cpy`/`.cbl`/`.cob`), and 22 frontend analytics/ads/replay/CRM trackers offline:
 ```bash
 lgpd-lint inventory . --format markdown --out ROPA.md
 lgpd-lint inventory . --format json --min-risk medio --out ropa.json

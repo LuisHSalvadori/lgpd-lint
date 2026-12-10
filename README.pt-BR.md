@@ -66,7 +66,7 @@ lgpd-lint scan . --format sarif --out lgpd.sarif --fail-on high
 ---
 
 ### 2. `inventory` — Mapa de Dados Pessoais para DPO / ROPA (Art. 37), RIPD (Art. 38) e Trackers Externos (Art. 33)
-Lê **SQL DDL (`CREATE TABLE`)**, **Prisma**, **Go structs (AST)**, **TypeScript interfaces/classes**, **modelos Python (Django/SQLAlchemy/Pydantic)** e **operadores/trackers externos de front-end** (GA4/gtag, GTM, AdSense, Meta/TikTok/LinkedIn Pixel, Hotjar, Clarity, Mixpanel, Amplitude, PostHog, Segment, Sentry, Datadog RUM, Cloudflare Web Analytics, Plausible/Umami/Vercel, Intercom/HubSpot/RD Station/Crisp) 100% offline e gera um inventário completo classificando dados comuns (Art. 5º I), dados sensíveis (Art. 5º II), menores (Art. 14), dados financeiros/autenticação (RCIS Res. 15/2024) e transferências internacionais (Art. 33 / Res. 19/2024):
+Lê **SQL DDL (`CREATE TABLE` / `ALTER TABLE`)**, **Prisma**, **Go structs (AST)**, **TypeScript interfaces/classes**, **modelos Python (Django/SQLAlchemy/Pydantic)**, **Java/Kotlin (JPA/Hibernate/records)**, **C# (EF Core/records)**, **PHP (Laravel Eloquent/migrations/Doctrine)**, **COBOL Copybooks (`.cpy`/`.cbl`/`.cob`)** e **operadores/trackers externos de front-end** (incluindo `.html`, `.js/.ts/.jsx/.tsx`, `.vue`, `.svelte`, `.astro`, `.php`/`.blade.php`, `.cshtml`, `.erb` — GA4/gtag, GTM, AdSense, Meta/TikTok/LinkedIn Pixel, Hotjar, Clarity, Mixpanel, Amplitude, PostHog, Segment, Sentry, Datadog RUM, Cloudflare Web Analytics, Plausible/Umami/Vercel, Intercom/HubSpot/RD Station/Crisp) 100% offline e gera um inventário completo classificando dados comuns (Art. 5º I), dados sensíveis (Art. 5º II), menores (Art. 14), dados financeiros/autenticação (RCIS Res. 15/2024) e transferências internacionais (Art. 33 / Res. 19/2024):
 
 ```bash
 # Gerar relatório ROPA e triagem RIPD em Markdown
@@ -139,7 +139,7 @@ Adicione no `.pre-commit-config.yaml` do seu projeto:
 ```yaml
 repos:
   - repo: https://github.com/LuisHSalvadori/lgpd-lint
-    rev: v1.4.1
+    rev: v1.5.0
     hooks:
       - id: lgpd-lint
 ```

@@ -16,7 +16,7 @@ func runInventory(args []string, stdout, stderr io.Writer) int {
 
 	format := fs.String("format", "markdown", "Formato de saída: markdown, json, csv")
 	outFile := fs.String("out", "", "Caminho opcional para salvar o inventário ROPA/RIPD")
-	includeTests := fs.Bool("include-tests", false, "Inclui arquivos de teste (*_test.go, *.spec.ts, test_*.py)")
+	includeTests := fs.Bool("include-tests", false, "Inclui arquivos de teste (*_test.go, *.spec.ts, test_*.py, *Test.java/*Test.cs/*Test.php)")
 	minRisk := fs.String("min-risk", "baixo", "Risco RCIS mínimo incluído: baixo, medio, alto, critico")
 
 	if rc := parseFlagSet(fs, args, map[string]bool{"include-tests": true, "h": true, "help": true}); rc >= 0 {

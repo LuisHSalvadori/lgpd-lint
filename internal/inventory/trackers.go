@@ -245,7 +245,7 @@ const trackerMaxLineBytes = 16384
 
 func isMarkupTrackerExt(ext string) bool {
 	switch ext {
-	case ".html", ".htm", ".vue", ".svelte", ".astro":
+	case ".html", ".htm", ".vue", ".svelte", ".astro", ".php", ".cshtml", ".erb":
 		return true
 	default:
 		return false
@@ -263,6 +263,7 @@ func parseExternalTrackers(displayPath string, src []byte) []ExternalTracker {
 	lineNum := 0
 	inCBlock := false
 	inHTMLComment := false
+	inTemplateComment := "" // "--}}", "*@", "%>"
 	ext := strings.ToLower(filepath.Ext(displayPath))
 	isMarkup := isMarkupTrackerExt(ext)
 	isJSX := isJSXTrackerExt(ext)
@@ -271,7 +272,7 @@ func parseExternalTrackers(displayPath string, src []byte) []ExternalTracker {
 		lineNum++
 		line := strings.TrimPrefix(sc.Text(), "\uFEFF")
 		ignored := strings.Contains(line, "lgpd-lint:ignore")
-		clean := stripWebComments(line, &inCBlock, &inHTMLComment, isMarkup, isJSX)
+		clean := stripWebComments(line, &inCBlock, &inHTMLComment, &inTemplateComment, isMarkup, isJSX, ext)
 		if len(line) > trackerMaxLineBytes || ignored || strings.TrimSpace(clean) == "" {
 			continue
 		}
@@ -303,18 +304,28 @@ func isASCIIWordChar(b byte) bool {
 	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')
 }
 
-// stripWebComments removes JS/TS (// and /* ... */), JSX ({/* ... */}), and HTML (<!-- ... -->)
-// comments while preserving quoted string literals (including "https://...").
-// HTML <!-- comments are enabled for markup extensions (and unquoted in JSX/TSX),
-// never inside pure JS/TS strings like '<!--'. JSX apostrophes like "Don't" do not disable {/* ... */}.
-func stripWebComments(line string, inCBlock, inHTMLComment *bool, isMarkup, isJSX bool) string {
+// stripWebComments removes JS/TS (// and /* ... */), JSX ({/* ... */}), HTML (<!-- ... -->),
+// and server-side template comments (Blade {{-- ... --}}, PHP #, Razor @* ... *@, ERB <%# ... %>)
+// while preserving quoted string literals (including "https://...").
+func stripWebComments(line string, inCBlock, inHTMLComment *bool, inTemplateComment *string, isMarkup, isJSX bool, ext string) string {
 	var b strings.Builder
 	b.Grow(len(line))
 	inSingle, inDouble, inBacktick := false, false, false
+	isPHP := ext == ".php"
+	isRazor := ext == ".cshtml"
+	isERB := ext == ".erb"
 
 	for i := 0; i < len(line); i++ {
 		c := line[i]
 
+		if *inTemplateComment != "" {
+			endTok := *inTemplateComment
+			if strings.HasPrefix(line[i:], endTok) {
+				*inTemplateComment = ""
+				i += len(endTok) - 1
+			}
+			continue
+		}
 		if *inHTMLComment {
 			if c == '-' && i+2 < len(line) && line[i+1] == '-' && line[i+2] == '>' {
 				*inHTMLComment = false
@@ -333,6 +344,25 @@ func stripWebComments(line string, inCBlock, inHTMLComment *bool, isMarkup, isJS
 			continue
 		}
 
+		// Server-side template comment openers (active outside quotes; in Blade/Razor/ERB markup also outside JS strings)
+		if !inSingle && !inDouble && !inBacktick {
+			if isPHP && strings.HasPrefix(line[i:], "{{--") {
+				*inTemplateComment = "--}}"
+				i += 3
+				continue
+			}
+			if isRazor && strings.HasPrefix(line[i:], "@*") {
+				*inTemplateComment = "*@"
+				i++
+				continue
+			}
+			if isERB && strings.HasPrefix(line[i:], "<%#") {
+				*inTemplateComment = "%>"
+				i += 2
+				continue
+			}
+		}
+
 		if c == '\\' && (inSingle || inDouble || inBacktick) {
 			b.WriteByte(c)
 			if i+1 < len(line) {
@@ -342,9 +372,9 @@ func stripWebComments(line string, inCBlock, inHTMLComment *bool, isMarkup, isJS
 			continue
 		}
 		if c == '\'' && !inDouble && !inBacktick {
-			// In JSX/markup text nodes, ignore contractions/possessive apostrophes (e.g. "Don't", "Users'")
+			// In JSX/HTML text nodes (non-PHP), ignore contractions/possessive apostrophes (e.g. "Don't", "Users'")
 			// when not already inside a single-quoted string so JSX {/* ... */} stripping is not disabled.
-			if !inSingle && (isJSX || isMarkup) && i > 0 && isASCIIWordChar(line[i-1]) {
+			if !inSingle && (isJSX || (isMarkup && !isPHP)) && i > 0 && isASCIIWordChar(line[i-1]) {
 				b.WriteByte(c)
 				continue
 			}
@@ -363,10 +393,10 @@ func stripWebComments(line string, inCBlock, inHTMLComment *bool, isMarkup, isJS
 			continue
 		}
 
-		// HTML comments (<!--): on markup files allow even after prose apostrophes; on JSX only outside quotes;
-		// disabled on pure JS/TS so strings like const start = '<!--' never blind the file.
+		// HTML comments (<!--): on pure HTML/Vue/Svelte/Astro allow after prose apostrophes;
+		// on JSX and PHP require !inSingle so PHP strings like '<!--' never blind the file.
 		if c == '<' && i+3 < len(line) && line[i+1] == '!' && line[i+2] == '-' && line[i+3] == '-' {
-			if (isMarkup && !inDouble && !inBacktick) || (isJSX && !inSingle && !inDouble && !inBacktick) {
+			if (isMarkup && !isPHP && !inDouble && !inBacktick) || ((isJSX || isPHP) && !inSingle && !inDouble && !inBacktick) {
 				*inHTMLComment = true
 				i += 3
 				continue
@@ -383,6 +413,10 @@ func stripWebComments(line string, inCBlock, inHTMLComment *bool, isMarkup, isJS
 				*inCBlock = true
 				i++
 				continue
+			}
+			// PHP single-line '#' comments (excluding PHP 8 attributes '#[')
+			if isPHP && c == '#' && (i+1 >= len(line) || line[i+1] != '[') {
+				break
 			}
 			// Avoid breaking unquoted URLs like src=https://...
 			if c == '/' && i+1 < len(line) && line[i+1] == '/' && (i == 0 || line[i-1] != ':') {

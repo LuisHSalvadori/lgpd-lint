@@ -12,7 +12,7 @@ flowchart LR
     CLI --> MCP["mcp<br/>(Read-Only JSON-RPC 2.0<br/>Workspace-Confined)"]
     MCP --> DISCOVERY
     DISCOVERY --> SCAN["scan<br/>(16 Rules + Span Precedence)"]
-    DISCOVERY --> INV["inventory<br/>(5 Offline Schema Parsers)"]
+    DISCOVERY --> INV["inventory<br/>(9 Offline Schema Parsers)"]
     DISCOVERY --> MASK["mask<br/>(Right-to-Left Redaction)"]
     DISCOVERY --> SEAL["seal / unseal<br/>(AES-256-GCM + AAD v2)"]
 
@@ -59,8 +59,8 @@ A common failure mode of regex-only scanners is alert fatigue. `lgpd-lint` combi
 - **Mechanism:** During `scanFile`, each line is whitespace-normalized (`strings.Join(strings.Fields(line), " ")`) and hashed in memory (`ContextHash`, marked `json:"-"` so it never leaks into JSON/SARIF). `internal/baseline` hashes `SHA256("lgpd-lint:v1\x00" + RuleID + "\x00" + normFile + "\x00" + ContextHash + "\x00" + occurrence)`.
 - **Benefit:** Baselines survive line insertions, deletions, and re-indentation while remaining safe to commit to Git.
 
-### ADR-004: Offline 5-Parser DPO / ROPA Inventory Engine (`internal/inventory`)
-- **Decision:** Parse Go structs via stdlib `go/parser` + `go/ast` (including nested inline structs and `db`/`json` tags) alongside lightweight, state-machine parsers for SQL DDL (`CREATE TABLE`), Prisma (`@map`/`@@map`/enums), TypeScript (`interface`/`type`/`class`), and Python (Django, SQLAlchemy, Pydantic).
+### ADR-004: Offline 9-Parser DPO / ROPA Inventory Engine (`internal/inventory`)
+- **Decision:** Parse Go structs via stdlib `go/parser` + `go/ast` (including nested inline structs and `db`/`json` tags) alongside lightweight, state-machine parsers for SQL DDL (`CREATE TABLE` / `ALTER TABLE`), Prisma (`@map`/`@@map`/enums), TypeScript (`interface`/`type`/`class`), Python (Django, SQLAlchemy, Pydantic), Java/Kotlin (JPA/Hibernate `@Entity`/`@Table`/`@Column`/records/data classes), C# (EF Core POCOs/`[Table]`/`[Column]`/records), PHP (Laravel Eloquent/Schema migrations/Doctrine ORM), and COBOL Copybooks (`.cpy`/`.cbl`/`.cob` `DATA DIVISION`).
 - **Precision:** Uses exact identifier tokenization (`camelCase`, `PascalCase`, `snake_case`, accent folding, letter-to-digit splitting) and negative filters (skipping boolean state flags like `email_verified`, audit timestamps like `created_at`, and surrogate FKs like `user_id` while preserving real IDs like `cpf_id`, `born_at`, and `is_minor`).
 - **Compliance Alignment:** Maps fields to **LGPD Art. 5º I/II**, **Art. 11**, **Art. 14**, **Art. 37 (ROPA)**, **Art. 38 (RIPD trigger)**, and **ANPD Resolution CD/ANPD nº 15/2024 (RCIS)**.
 

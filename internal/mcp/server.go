@@ -329,7 +329,7 @@ func toolDefinitions() []toolDefinition {
 		},
 		{
 			Name:        "lgpd_inventory",
-			Description: "Generate an offline LGPD DPO/ROPA (Art. 37), RIPD triage (Art. 38), and Frontend External Trackers / International Transfer (Art. 33) inventory from SQL DDL, Prisma, Go structs, TypeScript, Python models, and web analytics/ad trackers.",
+			Description: "Generate an offline LGPD DPO/ROPA (Art. 37), RIPD triage (Art. 38), and Frontend External Trackers / International Transfer (Art. 33) inventory from SQL DDL, Prisma, Go structs, TypeScript, Python, Java/Kotlin (JPA), C# (EF Core), PHP (Laravel/Doctrine), COBOL Copybooks, and web analytics/ad trackers.",
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -349,14 +349,14 @@ func toolDefinitions() []toolDefinition {
 					},
 					"include_tests": map[string]any{
 						"type":        "boolean",
-						"description": "Include test files (*_test.go, *.spec.ts, test_*.py).",
+						"description": "Include test files (*_test.go, *.spec.ts, test_*.py, *Test.java/*Test.cs/*Test.php).",
 					},
 				},
 			},
 		},
 		{
 			Name:        "lgpd_mask_text",
-			Description: "Redact Brazilian PII (CPF, CNPJ, CNH, CNS, PIS, Voter ID, credit cards, bank accounts, emails, phones, Pix), payment/messaging API tokens, and PEM private keys from a text string in memory (ideal before sharing logs or fixtures).",
+			Description: "Redact Brazilian PII (CPF, CNPJ, CNH, CNS, PIS, Voter ID, credit cards, bank accounts, emails, phones, Pix), payment/messaging API tokens, and PEM/PGP private keys from a text string in memory (ideal before sharing logs or fixtures).",
 			InputSchema: map[string]any{
 				"type":     "object",
 				"required": []string{"text"},
