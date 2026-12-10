@@ -39,7 +39,7 @@ func isInfraTypeName(name string) bool {
 		"mapper", "filter", "interceptor", "middleware", "handler",
 		"factory", "builder", "helper", "util", "utils", "test", "tests",
 		"mock", "stub", "migration", "dbcontext", "startup", "program",
-		"attribute", "provider", "client", "gateway", "adapter", "listener",
+		"attribute", "provider", "httpclient", "apiclient", "restclient", "grpcclient", "soapclient", "webclient", "gateway", "adapter", "listener",
 		"hub", "entitytypeconfiguration",
 	}
 	for _, s := range infraSuffixes {
@@ -938,6 +938,20 @@ func parseCSharp(src []byte) []rawField {
 					className = entName
 					classIgnored = clsIgn
 					classDepth = depth
+				} else if strings.Contains(trimmed, "{") && !clsIgn {
+					// Single-line C# class body: e.g. `public class Client { public string Email { get; set; } }`
+					if idx := strings.Index(trimmed, "{"); idx >= 0 {
+						body := strings.TrimSpace(strings.TrimSuffix(trimmed[idx+1:], "}"))
+						if pm := csPropDeclRegex.FindStringSubmatch(body); pm != nil {
+							out = append(out, rawField{
+								source:    "csharp-efcore",
+								entity:    entName,
+								field:     pm[2],
+								fieldType: strings.TrimSpace(pm[1]),
+								line:      lineNum,
+							})
+						}
+					}
 				} else if !strings.Contains(trimmed, "{") && !strings.HasSuffix(trimmed, ";") {
 					waitingClassBrace = true
 					pendingModelName = entName

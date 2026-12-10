@@ -424,6 +424,10 @@ class AllmanKt
 
     public class PrimaryCliente(string email, string telefone) { }
 
+    public class Client { public string Email { get; set; } }
+
+    public class PaymentApiClient { public string Password { get; set; } }
+
     public record AnnotatedCsDto([property: JsonPropertyName("cpf")] string Cpf, [StringLength(100)] string Email);
 }
 `
@@ -566,12 +570,13 @@ $marker = '<!--';
 
 	// C# regressions
 	if !hasField("csharp-efcore", "RealCliente", "Cpf") ||
+		!hasField("csharp-efcore", "Client", "Email") ||
 		!hasField("csharp-efcore", "PrimaryCliente", "email") ||
 		!hasField("csharp-efcore", "AnnotatedCsDto", "Cpf") || !hasField("csharp-efcore", "AnnotatedCsDto", "Email") {
 		t.Errorf("C# regression failed; fields=%+v", rep.Fields)
 	}
 	for _, f := range rep.Fields {
-		if f.Entity == "AuthExt" || f.Entity == "SmtpSettings" || f.Entity == "MyApi" || f.Entity == "Req" || f.Entity == "FakeCs" {
+		if f.Entity == "AuthExt" || f.Entity == "SmtpSettings" || f.Entity == "MyApi" || f.Entity == "Req" || f.Entity == "FakeCs" || f.Entity == "PaymentApiClient" {
 			t.Errorf("FP: C# skipped class %s emitted %+v", f.Entity, f)
 		}
 	}

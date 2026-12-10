@@ -140,7 +140,7 @@ Add to `.pre-commit-config.yaml`:
 ```yaml
 repos:
   - repo: https://github.com/LuisHSalvadori/lgpd-lint
-    rev: v1.5.0
+    rev: v1.5.1
     hooks:
       - id: lgpd-lint
 ```
