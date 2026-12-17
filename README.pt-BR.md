@@ -2,6 +2,8 @@
 
 > 🇺🇸 **[Read in English](README.md)**
 
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-luishsalvadori-lgpd-lint-0f53b398/badge.svg)](https://www.tensorblock.co/mcp/servers/github-luishsalvadori-lgpd-lint-0f53b398)
+
 Scanner, anonimizador de PII brasileiro e cofre seletivo de `.env` focado na **LGPD**, escrito em **Go puro** (zero dependências externas, 100% offline).
 
 [![CI](https://github.com/LuisHSalvadori/lgpd-lint/actions/workflows/ci.yml/badge.svg)](https://github.com/LuisHSalvadori/lgpd-lint/actions/workflows/ci.yml)
