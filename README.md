@@ -2,6 +2,8 @@
 
 > 🇧🇷 **[Leia em Português](README.pt-BR.md)**
 
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-luishsalvadori-lgpd-lint-0f53b398/badge.svg)](https://www.tensorblock.co/mcp/servers/github-luishsalvadori-lgpd-lint-0f53b398)
+
 Fast, **100% offline** Brazilian PII & LGPD static scanner, data masker, and selective `.env` vault — written in **pure Go with zero external dependencies**.
 
 [![CI](https://github.com/LuisHSalvadori/lgpd-lint/actions/workflows/ci.yml/badge.svg)](https://github.com/LuisHSalvadori/lgpd-lint/actions/workflows/ci.yml)
